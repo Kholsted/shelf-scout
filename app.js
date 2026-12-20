@@ -875,6 +875,10 @@ function makeMatcher(){
       const area = b => Math.max(0, b.x1-b.x0) * Math.max(0, b.y1-b.y0);
       const inter = (a, b) => area({x0: Math.max(a.x0,b.x0), y0: Math.max(a.y0,b.y0), x1: Math.min(a.x1,b.x1), y1: Math.min(a.y1,b.y1)});
       const misses = [];
+      // every book found anywhere in the scan: a video shows each spine in several frames, and only one of them is the match
+      const known = new Set([...found.values()].flatMap(v => [...words(v.doc.title), ...v.doc.authors.flatMap(words)]));
+      const isKnown = w => [...known].some(k => near(w, k) || (w.length >= 4 && k.length >= 4 && w.slice(0, 4) === k.slice(0, 4)));
+      const seenMiss = [];
       for (const f of fr){
         if (!f.spines || !f.gbox) continue;
         const partHit = new Set(hit.filter(h => h.f === f).flatMap(h => { const gi = f.gbox.indexOf(h.b); return f.merged?.[gi] || []; }));
@@ -883,12 +887,17 @@ function makeMatcher(){
           if (!b || hit.some(h => h.f === f && (h.b === b || inter(h.b, b) > .4*area(b)))) return;
           const text = f.gtext?.[gi] || '', real = words(text).filter(w => /^[a-z]{3,}$/.test(w));
           if (!real.length || real.join('').length < 5) return;   // price stickers, logos, stray letters
-          // just the name or title of a book already found here (an author's name printed apart from the title)
-          const known = new Set([...found.values()].filter(v => v.frameRef === f).flatMap(v => [...words(v.doc.title), ...v.doc.authors.flatMap(words)]));
-          if (real.filter(w => [...known].some(k => near(w, k) || (w.length >= 4 && k.length >= 4 && w.slice(0, 4) === k.slice(0, 4)))).length >= Math.max(1, .6*real.length)) return;
-          misses.push({text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || ''});
+          // just the name or title of a book already found (an author's name printed apart from the title, or another frame's copy)
+          if (real.filter(isKnown).length >= Math.max(1, .6*real.length)) return;
+          // the same unmatched spine seen again in a later frame: keep one, the fullest reading
+          const m = {text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || '', real};
+          const same = seenMiss.find(o => { const a = o.real.length <= real.length ? o.real : real, z = a === real ? o.real : real;
+            return a.filter(w => z.some(k => near(w, k) || (w.length >= 4 && k.slice(0, 4) === w.slice(0, 4)))).length >= Math.max(1, .6*a.length); });
+          if (same) { if (real.length > same.real.length) Object.assign(same, m); return; }
+          seenMiss.push(m);
         });
       }
+      for (const m of seenMiss) { delete m.real; misses.push(m); }
       return {cands, authors: spotAuthors(authorsSeen, works, fr, cands), misses};
     }
   };
