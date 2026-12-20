@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="9">
+<meta name="app-version" content="10">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 </head>
 <body>
 <header>
@@ -25,6 +25,17 @@
     <div class="panel">
       <h2><span class="num">1</span>Your Goodreads library</h2>
       <p class="hint">Best: on Goodreads go to <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener">My Books → Import and export</a> → <b>Export Library</b> and add the .csv file here; it carries your star ratings. Screenshots of your “Read” shelf also work, but ratings can't be read from them. Saved in this browser.</p>
+      <details class="help">
+        <summary>How to get your export on iPhone</summary>
+        <ol>
+          <li>In Safari (the Goodreads app can't export), open <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener"><b>goodreads.com/review/import</b></a> and sign in.</li>
+          <li>Tap <b>Export Library</b> near the top.</li>
+          <li>Wait a minute, then refresh. A link appears under the button, like <b>“Your export from…”</b>.</li>
+          <li><b>Press and hold</b> that link and tap <b>Download Linked File</b>. It saves to <b>Files → Downloads</b>.</li>
+          <li>Come back here, tap the box below, then <b>Choose File → Downloads → goodreads_export.csv</b>.</li>
+        </ol>
+        <p class="note">Page looks cut down or no Export button? Tap <b>aA</b> in Safari's address bar → <b>Request Desktop Website</b>. If the link opens a page of text instead of downloading, tap Share → <b>Save to Files</b>.</p>
+      </details>
       <label class="drop" id="csvDrop"><input type="file" id="csv" accept=".csv,text/csv,image/*" multiple><b>Add your Goodreads export .csv (or screenshots)</b><span>or drop them here</span></label>
       <div id="libStatus" class="note" aria-live="polite"></div>
       <div id="lib"></div>
@@ -72,6 +83,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>

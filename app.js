@@ -642,25 +642,29 @@ async function openProfile(i){
     <div class="facts"><span><b>${r.score}</b> match</span>${r.lib?.s==='to-read' ? '<span>On your want-to-read list</span>' : ''}${r.lib?.s==='read' ? `<span>You read this${r.lib.r ? ' · '+r.lib.r+'★' : ''}</span>` : ''}${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div></div>
     <button class="pclose" id="pclose">Close</button>`;
   $('pclose').onclick = closeProfile;
-  const buy = `<h4>Where to buy it${r.lib?.s!=='read' ? ' used' : ''}</h4><p class="note" style="margin-top:0">Each link opens that store's search for this book. Green-edged stores specialise in used copies.</p>
+  const bf = `https://www.bookfinder.com/search/?author=${enc(r.author||'')}&title=${enc(r.title)}&lang=en&st=sr&ac=qr`;
+  const buy = `<h4>Prices</h4>
+    <a class="compare" href="${esc(bf)}" target="_blank" rel="noopener"><b>Compare used &amp; new prices →</b><span>BookFinder lists current prices from AbeBooks, Amazon, Biblio, eBay, ThriftBooks and more, cheapest first.</span></a>
+    <p class="note" style="margin-top:0">Shelf Scout can't read store prices itself, so these open each store's search for this book. Green-edged stores specialise in used copies.</p>
     <div class="buy">${shops(r).map(([n,d,u,used]) => `<a class="${used?'used':''}" href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</div>`;
   const fit = r.why?.length ? `<h4>Why it might suit you</h4><div class="foryou">${r.why.map(w => `<p style="margin:2px 0">${esc(w)}.</p>`).join('')}</div>` : '';
   const seen = r.thumb ? `<h4>Where you saw it</h4><p class="note" style="margin-top:0">At ${esc(r.frame)} in your video.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">` : '';
   if (!$('prof').open) $('prof').showModal();
-  $('pbody').innerHTML = `${buy}<div style="margin-top:28px">${fit}<div id="pmore"><p class="ploading"><i></i>Fetching details from Open Library…</p></div></div>${seen}`;
+  // what it's about first, then prices, then everything else
+  $('pbody').innerHTML = `<div id="pabout"><h4>What it's about</h4><p class="ploading"><i></i>Fetching the description from Open Library…</p></div><div style="margin-top:26px">${buy}</div><div style="margin-top:26px">${fit}<div id="pmore"></div></div>${seen}`;
   $('pbody').scrollTop = 0;
   let P;
   try { P = await profileData(r); } catch { P = null; }
   if (location.hash !== '#book-'+i || !$('pmore')) return;
-  if (!P) { $('pmore').innerHTML = '<p class="err">Couldn\'t reach Open Library. The store links above still work.</p>'; return; }
+  if (!P) { $('pabout').innerHTML = '<h4>What it\'s about</h4><p class="err">Couldn\'t reach Open Library. The price and store links below still work.</p>'; return; }
   const w = P.work || {}, desc = plain(w.description), bio = plain(P.author?.bio);
   const subs = goodSubjects(w.subjects || r.subjects).slice(0,14);
   const places = (w.subject_places||[]).slice(0,6), people = (w.subject_people||[]).slice(0,6), times = (w.subject_times||[]).slice(0,4);
   const more = (P.more||[]).filter(d => d.key !== r.key && d.title).slice(0,6);
   const like = (P.like||[]).filter(d => d.key !== r.key && d.title && !more.some(m => m.key === d.key)).slice(0,6);
   const list = ds => `<ul class="sim">${ds.map(d => { const lb = findInLib(d.title, d.authors[0]); return `<li><a href="${esc(gr(d.title, d.authors[0]))}" target="_blank" rel="noopener">${esc(d.title)}</a>${d.authors[0] ? ` — ${esc(d.authors[0])}` : ''}${d.year ? ` (${d.year})` : ''}${lb?.s==='read' ? ` <span class="note">· you read it${lb.r ? ' '+stars(lb.r) : ''}</span>` : ''}</li>`; }).join('')}</ul>`;
+  $('pabout').innerHTML = `<h4>What it's about</h4>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
   let h = '';
-  h += `<h4>What it's about</h4>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
   if (subs.length) h += `<h4>Subjects and genres</h4>${chips(subs)}`;
   if (places.length || times.length) h += `<h4>Setting</h4>${chips([...places, ...times])}`;
   if (people.length) h += `<h4>Characters and people</h4>${chips(people)}`;

@@ -111,6 +111,11 @@ dialog::backdrop{background:#000c}
 .pcover{width:110px;height:160px;object-fit:cover;border-radius:4px 10px 10px 4px;box-shadow:0 10px 20px -8px #000a;background:#0003}
 @media(max-width:600px){.pcover{width:80px;height:116px}}
 footer{padding:0 20px 40px}
+.help{margin:-4px 0 14px;border:1px solid var(--line);border-radius:10px;padding:0 14px;font-size:15px}
+.help summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center;color:var(--acc2)}
+.help ol{margin:0 0 8px;padding-left:20px}.help li{margin:6px 0}
+.compare{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-decoration:none;background:var(--acc);color:#04201d;border-radius:12px;padding:14px 18px;margin:4px 0 14px;max-width:460px}
+.compare b{font-size:18px}.compare span{font-size:14px}
 .update{position:sticky;top:0;z-index:5;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 16px;background:var(--acc);color:#04201d;font-weight:600}
 .update button{background:#04201d;color:#fff}
 .update.done{background:light-dark(#e3f6f3,#0f2b28);color:var(--ink)}
