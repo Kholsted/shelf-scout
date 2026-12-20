@@ -105,6 +105,7 @@ function parseCsv(file){
 }
 let addingLib = false;
 function showLib(){
+  favVer++;
   document.querySelector('.libin').hidden = !!library?.length && !addingLib;
   if (!library?.length) { $('lib').innerHTML = ''; return; }
   const read = library.filter(b => b.s==='read'), rated = read.filter(b => b.r), want = library.filter(b => b.s==='to-read');
@@ -134,7 +135,16 @@ function findInLib(title, author){
 let subjCache = store.get('sf-subj') || {};
 let taste = null, tasteP = null;
 // favourites: a Goodreads shelf with "fav" in its name, or hearted here (b.f: true/false overrides the shelf)
-const isFav = b => b.f === true || (b.f !== false && /fav/i.test(b.sh || ''));
+// at most 5: the ones hearted here first, then the best rated from the shelf
+const MAXFAV = 5;
+let favVer = 0, favMemo = {};
+function favSet(){
+  if (favMemo.v === favVer && favMemo.lib === library) return favMemo.set;
+  const L = library || [];
+  const set = new Set([...L.filter(b => b.f === true), ...L.filter(b => b.f === undefined && /fav/i.test(b.sh || '')).sort((x,y) => y.r - x.r)].slice(0, MAXFAV));
+  favMemo = {v: favVer, lib: library, set}; return set;
+}
+const isFav = b => favSet().has(b);
 // how much each book in your library says about your taste; favourites count double a 5-star read
 const weight = b => isFav(b) ? 4 : b.s==='read' ? (b.r>=5?2 : b.r===4?1 : b.r===3?0.2 : (b.r && b.r<=2) ? -1.5 : 0.5) : b.s==='to-read' ? 0.3 : 0;
 async function subjFor(b){
@@ -1123,7 +1133,7 @@ function route(){
 addEventListener('hashchange', route);
 
 // ---------- my library page ----------
-const lv = {filter: null, q: '', sort: 'rating', more: false, finding: ''};
+const lv = {filter: null, q: '', sort: 'rating', more: false, finding: '', msg: ''};
 const EXCL = {'read': 'Read', 'currently-reading': 'Reading now', 'to-read': 'Want to read'};
 function libShelves(b){ return [b.s, ...(b.sh || '').split(',').map(x => x.trim()).filter(Boolean)].filter((x, i, a) => x && a.indexOf(x) === i); }
 const shelfName = x => EXCL[x] || x.replace(/[-_]+/g, ' ');
@@ -1175,9 +1185,10 @@ function renderLibView(){
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}★</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
   <div class="lvgrid">
-    <div class="panel"><h3>♥ Favourites</h3>
-      <p class="hint">Favourites count double a 5★ book in your match %. ${favs.length ? 'Tap ♥ to change them.' : 'Tap ♡ next to any book below to add one. A Goodreads shelf named “favorites” is picked up automatically.'}</p>
-      ${favs.length ? favs.slice(0, 12).map(row).join('') + (favs.length > 12 ? `<button class="ghost small" data-f="fav" data-v="1">See all ${favs.length}</button>` : '') : ''}
+    <div class="panel" id="lvfav"><h3>♥ Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h3>
+      <p class="hint">Your top ${MAXFAV}. They count double a 5★ book in your match %. ${favs.length ? 'Tap ♥ to remove one, ♡ on a book below to add one.' : 'Tap ♡ next to any book below to add one. A Goodreads shelf named “favorites” is picked up automatically.'}</p>
+      ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
+      ${favs.map(row).join('')}
     </div>
     <div class="panel"><h3>Genres</h3>
       ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="hint">No genres yet.</p>'}
@@ -1203,7 +1214,13 @@ $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
   if (t.dataset.go) { setView(t.dataset.go); return; }
   if (t.dataset.fav != null) {
-    const b = library[+t.dataset.fav]; b.f = !isFav(b); store.set('sf-lib', library);
+    const b = library[+t.dataset.fav];
+    if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; renderLibView(); $('lvfav').scrollIntoView({behavior: 'smooth', block: 'center'}); return; }
+    lv.msg = '';
+    // removing one: anything beyond it on a "favorites" shelf stays out, so the 5 don't silently refill
+    if (isFav(b)) { b.f = false; for (const x of library) if (x.f === undefined && /fav/i.test(x.sh || '') && !isFav(x)) x.f = false; }
+    else b.f = true;
+    favVer++; store.set('sf-lib', library);
     taste = null; renderLibView(); showLib();
     learnTaste().then(() => { results.forEach(scoreBook); results.sort((a,b) => b.score-a.score); store.set('sf-results', results); render(); }).catch(() => {});
     return;
