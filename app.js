@@ -639,5 +639,21 @@ function route(){
 addEventListener('hashchange', route);
 
 showLib(); render(); ready(); route();
+
+// ---------- update check ----------
+// phones keep the page for a while; look for a newer version and offer to load it
+async function checkUpdate(){
+  try {
+    const mine = document.querySelector('meta[name=app-version]')?.content;
+    const html = await (await fetch('./?check=' + Date.now(), {cache:'no-store'})).text();
+    const live = html.match(/name="app-version" content="(\d+)"/)?.[1];
+    if (mine && live && +live > +mine) {
+      $('update').hidden = false;
+      $('updateBtn').onclick = () => location.replace(location.pathname + '?v=' + live + location.hash);
+    }
+  } catch {}
+}
+checkUpdate();
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 if (library?.length) learnTaste().catch(() => {});
 })();
