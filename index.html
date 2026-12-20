@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Shelf Scout</title>
+<meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="spines" id="spines" aria-hidden="true"></div>
+    <h1>Shelf Scout</h1>
+    <p>Film the shelves at a used bookstore. Shelf Scout reads the spines right here on your device, looks each book up in Open Library, and ranks them against what you've loved on Goodreads. Free, no account, no AI.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="steps">
+    <div class="panel">
+      <h2><span class="num">1</span>Your Goodreads library</h2>
+      <p class="hint">Best: on Goodreads go to <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener">My Books → Import and export</a> → <b>Export Library</b> and add the .csv file here; it carries your star ratings. Screenshots of your “Read” shelf also work, but ratings can't be read from them. Saved in this browser.</p>
+      <label class="drop" id="csvDrop"><input type="file" id="csv" accept=".csv,text/csv,image/*" multiple><b>Add your Goodreads export .csv (or screenshots)</b><span>or drop them here</span></label>
+      <div id="libStatus" class="note" aria-live="polite"></div>
+      <div id="lib"></div>
+    </div>
+    <div class="panel">
+      <h2><span class="num">2</span>Your shelf video</h2>
+      <p class="hint">Hold the phone sideways-on to the shelf, close enough that spine titles fill the frame, and move slowly. Sharp photos read better than video.</p>
+      <label class="drop" id="vidDrop"><input type="file" id="vid" accept="video/*,image/*" multiple><b>Choose a video or photos</b><span id="vidName">or drop them here</span></label>
+      <label class="row" for="every">Take a frame every <b id="everyOut">1.5 s</b><input type="range" id="every" min="0.5" max="4" step="0.5" value="1.5"></label>
+      <div class="go">
+        <button id="scan" disabled>Scan the shelves</button>
+        <button id="stop" class="ghost" hidden>Stop</button>
+      </div>
+      <p class="note">Your video never leaves your device. Only short pieces of recognised text are sent to Open Library to look books up.</p>
+    </div>
+  </section>
+
+  <section id="status" hidden>
+    <div id="statusText" aria-live="polite"></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="strip" id="strip"></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="rhead">
+      <h2 id="rtitle">Books for you on these shelves</h2>
+      <div class="filters">
+        <label><input type="checkbox" id="showRead"> Show books I've read</label>
+        <button class="ghost" id="copy">Copy list</button>
+      </div>
+    </div>
+    <form id="addForm" class="addrow">
+      <label for="addQ">Spotted one it missed? Type the title</label>
+      <div><input type="text" id="addQ" placeholder="e.g. The Name of the Wind" autocomplete="off"><button>Add</button></div>
+      <span id="addMsg" class="note"></span>
+    </form>
+    <div id="list"></div>
+  </section>
+</main>
+
+<footer class="wrap note">Book data from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. Text recognition by Tesseract.</footer>
+
+<dialog id="prof" aria-label="Book profile"><div class="ptop" id="ptop"></div><div class="pbody" id="pbody"></div></dialog>
+<dialog id="zoom"><button class="ghost" id="zclose">Close</button><img id="zimg" alt="Video frame"></dialog>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

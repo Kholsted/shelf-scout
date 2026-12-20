@@ -1,0 +1,547 @@
+// Shelf Scout (free edition): spine OCR with Tesseract, book data from Open Library,
+// taste matching from your Goodreads export. Everything runs in the browser.
+(() => {
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const enc = encodeURIComponent;
+const store = {
+  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
+  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// header spines
+const cols = ['#e9c46a','#14a89b','#f4a3b5','#fff3f5','#8c2f45','#3fd3c4','#f08a5d','#d9cfc1'];
+$('spines').innerHTML = Array.from({length:34}, (_,i) =>
+  `<i style="height:${30+((i*37)%26)}px;background:${cols[(i*5)%cols.length]};opacity:${.55+((i*13)%5)/10}"></i>`).join('');
+
+// ---------- text helpers ----------
+const STOP = new Set('the a an of and in on to for with by at from is or as'.split(' '));
+const words = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+  .replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
+const cleanTitle = t => String(t||'').replace(/\(.*?\)/g,'').split(':')[0].trim();
+const norm = t => words(cleanTitle(t)).filter(w => !['the','a','an'].includes(w)).join(' ');
+const last = a => { const w = words(a); return w[w.length-1] || ''; };
+const bookKey = (t,a) => norm(t) + '|' + last(a);
+function lev(a,b){
+  const d = Array.from({length:a.length+1}, (_,i) => i);
+  for (let j=1;j<=b.length;j++){ let p=d[0]; d[0]=j;
+    for (let i=1;i<=a.length;i++){ const t=d[i]; d[i]=Math.min(d[i]+1, d[i-1]+1, p+(a[i-1]===b[j-1]?0:1)); p=t; } }
+  return d[a.length];
+}
+const near = (a,b) => a===b || (a.length>=5 && b.length>=5 && Math.abs(a.length-b.length)<=1 && lev(a,b)<=1);
+
+// ---------- Open Library ----------
+const OL = 'https://openlibrary.org';
+const FIELDS = 'key,title,author_name,author_key,first_publish_year,subject,number_of_pages_median,cover_i,ratings_average,ratings_count,edition_count';
+let olCache = store.get('sf-ol') || {};
+let olSaveT = 0;
+function saveOl(){
+  clearTimeout(olSaveT);
+  olSaveT = setTimeout(() => {
+    const keys = Object.keys(olCache);
+    if (keys.length > 700) keys.slice(0, keys.length-500).forEach(k => delete olCache[k]);
+    store.set('sf-ol', olCache);
+  }, 800);
+}
+function pool(n){
+  let active = 0; const q = [];
+  const next = () => { if (q.length && active < n) q.shift()(); };
+  return fn => new Promise((res, rej) => {
+    q.push(() => { active++; fn().then(res, rej).finally(() => { active--; next(); }); });
+    next();
+  });
+}
+const olq = pool(4);
+async function olSearch(params){
+  if (olCache[params]) return olCache[params];
+  let r;
+  for (let attempt=0; attempt<3; attempt++){
+    r = await fetch(`${OL}/search.json?${params}&limit=8&fields=${FIELDS}`);
+    if (r.status !== 429 && r.status < 500) break;
+    await sleep(1500*(attempt+1));
+  }
+  if (!r.ok) throw new Error('Open Library ' + r.status);
+  const j = await r.json();
+  const docs = (j.docs||[]).map(d => ({
+    key:d.key, title:d.title||'', authors:d.author_name||[], akey:(d.author_key||[])[0]||'',
+    year:d.first_publish_year||null, subjects:(d.subject||[]).slice(0,40), pages:d.number_of_pages_median||null,
+    cover:d.cover_i||null, avg:d.ratings_average||null, rc:d.ratings_count||0, ed:d.edition_count||0
+  }));
+  olCache[params] = docs; saveOl();
+  return docs;
+}
+async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
+const coverUrl = (id, size='M') => id ? `https://covers.openlibrary.org/b/id/${id}-${size}.jpg` : '';
+
+const JUNK = /accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
+function goodSubjects(list){
+  const out = new Set();
+  for (const s of list||[]) for (const piece of String(s).toLowerCase().split(/,|--| - /)) {
+    const p = piece.trim().replace(/\.$/,'');
+    if (p.length>2 && p.length<40 && !JUNK.test(p)) out.add(p);
+  }
+  return [...out];
+}
+
+// ---------- library ----------
+let library = store.get('sf-lib');   // [{t,a,r,s,sh}]
+function parseCsv(file){
+  Papa.parse(file, {header:true, skipEmptyLines:true, complete: res => {
+    const rows = res.data.filter(r => r.Title);
+    if (!rows.length || !('Exclusive Shelf' in rows[0])) { $('libStatus').innerHTML = '<span class="err">That doesn\'t look like a Goodreads export. Look for goodreads_library_export.csv.</span>'; return; }
+    const fresh = rows.map(r => ({t:r.Title.trim(), a:(r.Author||'').trim(), r:+r['My Rating']||0, s:r['Exclusive Shelf']||'', sh:(r.Bookshelves||'').trim()}));
+    const extra = (library||[]).filter(o => !fresh.some(f => norm(f.t)===norm(o.t)));
+    library = fresh.concat(extra); taste = null;
+    store.set('sf-lib', library); showLib(); ready();
+    $('libStatus').textContent = `Loaded ${fresh.length} books from your export.`;
+    learnTaste().catch(() => {});
+  }, error: () => { $('libStatus').innerHTML = '<span class="err">Could not read that file.</span>'; }});
+}
+function showLib(){
+  if (!library?.length) { $('lib').innerHTML = ''; return; }
+  const read = library.filter(b => b.s==='read'), rated = read.filter(b => b.r), want = library.filter(b => b.s==='to-read');
+  const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
+  const fav = {}; rated.filter(b => b.r>=4).forEach(b => fav[b.a] = (fav[b.a]||0)+b.r);
+  const top = Object.entries(fav).sort((a,b) => b[1]-a[1]).slice(0,8).map(e => e[0]);
+  $('lib').innerHTML = `<div class="stats"><div><b>${read.length}</b><span>books read</span></div><div><b>${avg}★</b><span>your average rating</span></div><div><b>${want.length}</b><span>on want to read</span></div></div>
+    ${top.length ? `<div class="chips">${top.map(a => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
+    ${read.length && !rated.length ? '<p class="note">No star ratings yet, so matches lean on authors and subjects you\'ve read. The .csv export gives much better matches.</p>' : ''}
+    <p class="note"><a href="#" id="clearLib">Start over</a></p>`;
+  $('clearLib').onclick = e => { e.preventDefault(); library = null; taste = null; store.set('sf-lib', null); showLib(); ready(); $('libStatus').textContent=''; };
+}
+function findInLib(title, author){
+  if (!library) return null;
+  const n = norm(title), l = last(author);
+  let best = null;
+  for (const b of library){
+    const bn = norm(b.t); if (!bn) continue;
+    const same = bn===n || (n.length>8 && bn.length>8 && (bn.startsWith(n) || n.startsWith(bn)));
+    if (same && (!l || !b.a || last(b.a)===l)) { if (!best || b.s==='read') best = b; }
+  }
+  return best;
+}
+
+// ---------- taste ----------
+let subjCache = store.get('sf-subj') || {};
+let taste = null, tasteP = null;
+const weight = b => b.s==='read' ? (b.r>=5?2 : b.r===4?1 : b.r===3?0.2 : (b.r && b.r<=2) ? -1.5 : 0.5) : b.s==='to-read' ? 0.3 : 0;
+function learnTaste(onProg){
+  if (taste) return Promise.resolve(taste);
+  if (tasteP) return tasteP;
+  tasteP = (async () => {
+    const lib = library || [];
+    const pick = lib.filter(b => weight(b)!==0).sort((a,b) => Math.abs(weight(b))-Math.abs(weight(a))).slice(0,70);
+    let done = 0;
+    await Promise.all(pick.map(b => olq(async () => {
+      const k = bookKey(b.t,b.a);
+      if (!subjCache[k]) {
+        try {
+          const d = await olSearch(`title=${enc(cleanTitle(b.t))}${b.a ? `&author=${enc(last(b.a))}` : ''}`);
+          const doc = d.find(x => norm(x.title)===norm(b.t)) || d[0];
+          if (doc) subjCache[k] = goodSubjects(doc.subjects).slice(0,25);
+        } catch {}
+      }
+      onProg?.(++done, pick.length);
+    })));
+    store.set('sf-subj', subjCache);
+    const A = {}, S = {}, Sx = {}; let n = 0;
+    for (const b of lib){
+      const w = weight(b); if (!w) continue;
+      const l = last(b.a);
+      if (l && b.s === 'read') { A[l] = A[l] || {w:0, n:0, name:b.a, books:[]}; A[l].w += w; A[l].n++; A[l].books.push(b); }
+      const subs = subjCache[bookKey(b.t,b.a)];
+      if (subs?.length) { n++; for (const s of subs){ S[s] = (S[s]||0)+w; if (w>0 && b.s === 'read') (Sx[s] = Sx[s]||[]).push(b.t); } }
+    }
+    for (const s in S) S[s] /= Math.max(1, n);
+    taste = {A, S, Sx};
+    tasteP = null;
+    return taste;
+  })();
+  return tasteP;
+}
+function scoreBook(c){
+  const why = []; let raw = 0; const T = taste || {A:{}, S:{}, Sx:{}};
+  const a = T.A[last(c.author)];
+  if (a) {
+    raw += 40*Math.tanh(a.w/2);
+    const best = a.books.filter(b => b.r).sort((x,y) => y.r-x.r)[0];
+    why.push(a.w>0 ? `You've read ${a.n} book${a.n>1?'s':''} by ${a.name}${best ? `, including ${cleanTitle(best.t)} (${best.r}★)` : ''}`
+                   : `You haven't enjoyed ${a.name}'s other books`);
+  }
+  const hits = goodSubjects(c.subjects).map(s => [s, T.S[s]||0]).filter(h => h[1]).sort((x,y) => y[1]-x[1]);
+  const pos = hits.filter(h => h[1]>0).slice(0,8).reduce((s,h) => s+h[1], 0), neg = hits.filter(h => h[1]<0).reduce((s,h) => s+h[1], 0);
+  raw += 40*Math.tanh((pos+neg)*0.8);
+  const good = hits.filter(h => h[1]>0).slice(0,3);
+  if (good.length) {
+    const ex = [...new Set(good.flatMap(h => T.Sx[h[0]]||[]))].filter(t => norm(t) !== norm(c.title)).slice(0,2).map(cleanTitle);
+    if (ex.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with ${ex.join(' and ')}`);
+  }
+  if (c.avg && c.rc >= 5) { raw += (c.avg-3.6)*12; if (c.avg>=4.1) why.push(`Readers rate it ${c.avg.toFixed(1)}★ on Open Library`); }
+  if (c.lib?.s==='to-read') { raw += 30; why.unshift('On your want-to-read list'); }
+  c.score = Math.max(1, Math.min(99, Math.round(30+raw)));
+  c.why = why; c.hits = good.map(h => h[0]);
+  return c;
+}
+
+// ---------- OCR ----------
+let worker = null;
+async function getWorker(onProg){
+  if (worker) return worker;
+  worker = await Tesseract.createWorker('eng', 1, {
+    workerPath: 'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',
+    corePath: 'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',
+    langPath: 'https://cdn.jsdelivr.net/npm/@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+    logger: m => onProg?.(m)
+  });
+  return worker;
+}
+async function ocrLines(canvas, psm){
+  const w = await getWorker();
+  await w.setParameters({tessedit_pageseg_mode: String(psm)});
+  const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', .92));
+  const { data } = await w.recognize(blob, {}, {blocks:true, text:false});
+  const out = [];
+  for (const b of data.blocks||[]) for (const p of b.paragraphs||[]) for (const l of p.lines||[])
+    out.push({text:l.text||'', conf:l.confidence||0});
+  return out;
+}
+function rotate(src, deg, inv){
+  const c = document.createElement('canvas'), x = c.getContext('2d');
+  if (deg === 0) { c.width = src.width; c.height = src.height; }
+  else { c.width = src.height; c.height = src.width; }
+  x.filter = inv ? 'grayscale(1) invert(1) contrast(1.2)' : 'grayscale(1) contrast(1.2)';
+  x.translate(c.width/2, c.height/2); x.rotate(deg*Math.PI/180);
+  x.drawImage(src, -src.width/2, -src.height/2);
+  return c;
+}
+const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
+function lineQuery(text, conf, minConf=45){
+  if (conf < minConf || UI.test(text)) return null;
+  const w = words(text).filter(x => x.length>1 || /\d/.test(x));
+  if (!w.length || !w.some(x => x.length>=4)) return null;
+  const wordy = w.filter(x => /\d/.test(x) || (/[aeiouy]/.test(x) && x.length<=16 && !/(.)\1\1/.test(x))).length / w.length;
+  if (wordy < .75) return null;
+  return w.slice(0,9).join(' ');
+}
+function matchScore(doc, lineW){
+  const tw = words(cleanTitle(doc.title)).filter(x => !STOP.has(x));
+  if (!tw.length) return 0;
+  const has = t => lineW.some(x => near(x,t));
+  const hit = tw.filter(has).length / tw.length;
+  const au = doc.authors.some(a => { const l = last(a); return l.length>2 && has(l); });
+  if (hit < 1 && !(hit >= .75 && tw.length >= 4)) return 0;
+  if (tw.join('').length < 5 && !au) return 0;
+  if (tw.length === 1 && !au && lineW.length > 3) return 0;
+  if (lineW.length > tw.length + 6) return 0;
+  return hit + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
+}
+async function identify(query){
+  const lineW = query.split(' ');
+  const docs = await olq(() => olSearch(`q=${enc(query)}`));
+  let best = null, bs = 0;
+  for (const d of docs){ const s = matchScore(d, lineW); if (s > bs) { bs = s; best = d; } }
+  return best ? {doc:best, strength:bs} : null;
+}
+
+// ---------- media ----------
+let media = [];
+function setMedia(files){
+  media = [...files].filter(f => /^(video|image)\//.test(f.type) || /\.(mov|mp4|m4v|webm|jpe?g|png|webp)$/i.test(f.name));
+  $('vidName').textContent = media.length ? media.map(f => f.name).join(', ') : 'or drop them here';
+  ready();
+}
+function drop(el, cb){
+  el.addEventListener('dragover', e => { e.preventDefault(); el.classList.add('over'); });
+  el.addEventListener('dragleave', () => el.classList.remove('over'));
+  el.addEventListener('drop', e => { e.preventDefault(); el.classList.remove('over'); cb(e.dataTransfer.files); });
+}
+function libFiles(list){
+  const files = [...list];
+  const csv = files.find(f => /\.csv$/i.test(f.name) || f.type==='text/csv');
+  const imgs = files.filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(f.name));
+  if (csv) parseCsv(csv);
+  if (imgs.length) readShots(imgs);
+}
+drop($('csvDrop'), libFiles);
+drop($('vidDrop'), setMedia);
+$('csv').onchange = e => { libFiles(e.target.files); e.target.value = ''; };
+$('vid').onchange = e => setMedia(e.target.files);
+$('every').oninput = e => $('everyOut').textContent = (+e.target.value).toFixed(1) + ' s';
+
+const MAXF = 40;
+const toBlobURL = cv => cv.toDataURL('image/jpeg', .62);
+const fit = (w,h,max=1600) => { const k = Math.min(1, max/Math.max(w,h)); return [Math.round(w*k), Math.round(h*k)]; };
+function sig(cv){
+  const s = document.createElement('canvas'); s.width = 24; s.height = 16; const x = s.getContext('2d'); x.drawImage(cv,0,0,24,16);
+  const d = x.getImageData(0,0,24,16).data, o = []; for (let i=0;i<d.length;i+=4) o.push((d[i]+d[i+1]+d[i+2])/3); return o;
+}
+const diff = (a,b) => a.reduce((s,v,i) => s+Math.abs(v-b[i]), 0)/a.length;
+async function loadImage(file, max=1800){
+  const u = URL.createObjectURL(file);
+  try { const im = new Image(); im.src = u; await im.decode();
+    const cv = document.createElement('canvas'); [cv.width, cv.height] = fit(im.naturalWidth, im.naturalHeight, max);
+    cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); return cv;
+  } finally { URL.revokeObjectURL(u); }
+}
+async function frames(signal, onFrame){
+  const out = []; let prev = null;
+  const push = (cv, label) => {
+    const g = sig(cv); if (prev && diff(g, prev) < 6) return; prev = g;
+    const th = document.createElement('canvas'); [th.width, th.height] = fit(cv.width, cv.height, 560);
+    th.getContext('2d').drawImage(cv, 0, 0, th.width, th.height);
+    const full = document.createElement('canvas'); full.width = cv.width; full.height = cv.height; full.getContext('2d').drawImage(cv,0,0);
+    const f = {canvas:full, label, thumb:toBlobURL(th)}; out.push(f); onFrame(f);
+  };
+  for (const file of media){
+    if (signal.aborted || out.length >= MAXF) break;
+    const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
+    try {
+      if (isImg) { prev = null; push(await loadImage(file), file.name); }
+      else {
+        const url = URL.createObjectURL(file);
+        try {
+          const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+          await new Promise((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error('decode')); });
+          const step = +$('every').value, dur = v.duration || 0;
+          const cv = document.createElement('canvas'); [cv.width, cv.height] = fit(v.videoWidth, v.videoHeight); const cx = cv.getContext('2d');
+          for (let t = Math.min(.3, dur/2); t < dur && out.length < MAXF && !signal.aborted; t += step){
+            v.currentTime = t; await new Promise(r => v.onseeked = r);
+            cx.drawImage(v, 0, 0, cv.width, cv.height);
+            push(cv, `${media.length>1 ? file.name+' ' : ''}${Math.floor(t/60)}:${String(Math.floor(t%60)).padStart(2,'0')}`);
+          }
+        } finally { URL.revokeObjectURL(url); }
+      }
+    } catch {
+      throw new Error(`This browser couldn't open ${file.name}. iPhone videos (HEVC) open in Safari; elsewhere set the camera to "Most Compatible" or use photos.`);
+    }
+  }
+  return out;
+}
+
+// ---------- Goodreads screenshots ----------
+async function readShots(imgs){
+  const st = $('libStatus'); $('csv').disabled = true;
+  try {
+    st.textContent = 'Loading the text reader (first time only, about 10 MB)…';
+    await getWorker();
+    const queries = new Set();
+    for (let i=0;i<imgs.length;i++){
+      st.textContent = `Reading screenshot ${i+1} of ${imgs.length}…`;
+      let cv; try { cv = await loadImage(imgs[i], 2200); } catch { continue; }
+      const lines = await ocrLines(rotate(cv, 0, 0), 3);
+      const qs = lines.map(l => lineQuery(l.text, l.conf, 55));
+      qs.forEach((q,j) => { if (q) { queries.add(q); const n = qs[j+1]; if (n && q.split(' ').length + n.split(' ').length <= 9) queries.add(q+' '+n); } });
+    }
+    st.textContent = `Looking up ${queries.size} lines on Open Library…`;
+    const found = new Map();
+    await Promise.all([...queries].map(q => identify(q).then(m => {
+      if (m && (!found.has(m.doc.key) || found.get(m.doc.key).strength < m.strength)) found.set(m.doc.key, m);
+    }).catch(() => {})));
+    library = library || []; let added = 0;
+    for (const {doc} of found.values()){
+      const a = doc.authors[0] || '';
+      if (findInLib(doc.title, a)) continue;
+      library.push({t:doc.title, a, r:0, s:'read', sh:''}); added++;
+    }
+    taste = null; store.set('sf-lib', library); showLib(); ready();
+    st.innerHTML = `Added <b>${added}</b> book${added===1?'':'s'} from your screenshots. Screenshots can't show your star ratings, so the .csv export gives better matches.`;
+    learnTaste().catch(() => {});
+  } catch (e) {
+    st.innerHTML = `<span class="err">${esc(e.message || 'Could not read those screenshots.')}</span>`;
+  } finally { $('csv').disabled = false; }
+}
+
+// ---------- scan ----------
+function ready(){ $('scan').disabled = !media.length; }
+let results = store.get('sf-results') || [];
+let ctl = null;
+$('stop').onclick = () => ctl?.abort();
+$('scan').onclick = async () => {
+  ctl = new AbortController(); const signal = ctl.signal;
+  $('scan').disabled = true; $('stop').hidden = false; $('status').hidden = false;
+  const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; prog.style.width = '0';
+  const setP = f => prog.style.width = Math.round(f*100) + '%';
+  try {
+    if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
+    st.textContent = 'Pulling frames from your video…';
+    const fr = await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; strip.append(im); f.el = im; st.textContent = `Pulling frames… ${strip.children.length}`; });
+    if (signal.aborted) throw {code:'cancelled'};
+    if (!fr.length) throw new Error('No frames could be taken from that file.');
+    st.textContent = 'Loading the text reader (first time only, about 10 MB)…';
+    await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the text reader… ${Math.round(m.progress*100)}%`; });
+
+    const found = new Map(), lookups = [], seenQ = new Set(); let lines = 0;
+    for (let i=0;i<fr.length && !signal.aborted;i++){
+      const f = fr[i];
+      // spines can read either way up, and text can be dark-on-light or light-on-dark
+      for (const [deg, inv] of [[90,0],[90,1],[-90,0],[-90,1],[0,0],[0,1]]){
+        if (signal.aborted) break;
+        st.textContent = `Reading spines in frame ${i+1} of ${fr.length}… ${found.size} books found`;
+        const ls = await ocrLines(rotate(f.canvas, deg, inv), 3);
+        for (const l of ls){
+          const q = lineQuery(l.text, l.conf); if (!q || seenQ.has(q)) continue;
+          seenQ.add(q); lines++;
+          lookups.push(identify(q).then(m => {
+            if (!m) return;
+            const old = found.get(m.doc.key);
+            if (!old || old.strength < m.strength) found.set(m.doc.key, {...m, frame:f.label, thumb:f.thumb});
+          }).catch(() => {}));
+        }
+      }
+      f.el?.classList.add('done'); f.canvas = null;
+      setP(.1 + (i+1)/fr.length*.8);
+    }
+    if (signal.aborted) throw {code:'cancelled'};
+    st.textContent = `Looking up ${lines} pieces of text on Open Library…`;
+    await Promise.all(lookups);
+    let cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
+    if (!cands.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in below.');
+    results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
+    store.set('sf-results', results);
+    setP(1);
+    st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'} in ${fr.length} frames.`;
+    render(); $('results').scrollIntoView({behavior:'smooth'});
+  } catch (e) {
+    if (e?.code === 'cancelled') st.textContent = 'Stopped.';
+    else { st.innerHTML = `<span class="err">${esc(e.message || 'Something went wrong.')}</span>`; if (results.length) render(); }
+  } finally { $('stop').hidden = true; ready(); }
+};
+function toCand(doc, frame, thumb){
+  const author = doc.authors[0] || '';
+  return {key:doc.key, title:doc.title, author, akey:doc.akey, year:doc.year, pages:doc.pages, cover:doc.cover,
+          avg:doc.avg, rc:doc.rc, ed:doc.ed, subjects:doc.subjects, frame, thumb, lib:findInLib(doc.title, author)};
+}
+
+// ---------- results ----------
+const stars = n => '★'.repeat(n);
+function visible(){ const sr = $('showRead').checked; return results.filter(r => sr || r.lib?.s !== 'read'); }
+function render(){
+  if (!results.length) { $('results').hidden = true; return; }
+  $('results').hidden = false;
+  const v = visible(), hidden = results.length - v.length;
+  $('rtitle').textContent = v.length ? `${v.filter(r => r.score>=65).length} strong matches on these shelves` : 'Nothing to show';
+  $('list').innerHTML = v.map(r => {
+    const i = results.indexOf(r), tags = [];
+    if (r.lib?.s==='to-read') tags.push('<span class="tag t-want">On your want-to-read list</span>');
+    if (r.lib?.s==='read') tags.push(`<span class="tag t-read">You read this${r.lib.r ? ' · '+stars(r.lib.r) : ''}</span>`);
+    (r.hits||[]).slice(0,2).forEach(h => tags.push(`<span class="tag t-low">${esc(h)}</span>`));
+    const img = r.cover ? coverUrl(r.cover) : r.thumb;
+    return `<article class="book${r.score>=80?' top':''}">
+      <a href="#book-${i}"><img class="${r.cover?'cv':''}" src="${esc(img)}" alt="" loading="lazy"></a>
+      <div><h3><a href="#book-${i}">${esc(r.title)}</a></h3><div class="au">${esc(r.author || 'Unknown author')}${r.year ? ' · ' + r.year : ''}</div>
+        <div class="tags">${tags.join('')}</div>${r.why?.length ? `<p class="why">${esc(r.why.join('. '))}.</p>` : ''}</div>
+      <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : 'typed in'}</span></div>
+    </article>`;
+  }).join('') + (hidden ? `<p class="empty">${hidden} book${hidden>1?'s':''} you've read ${hidden>1?'are':'is'} hidden.</p>` : '');
+}
+$('showRead').onchange = render;
+document.addEventListener('click', e => {
+  const z = e.target.closest?.('[data-z]'); if (!z) return;
+  e.preventDefault(); $('zimg').src = results[+z.dataset.z].thumb; $('zoom').showModal();
+});
+$('zclose').onclick = () => $('zoom').close();
+$('zoom').onclick = e => { if (e.target === $('zoom')) $('zoom').close(); };
+$('copy').onclick = async () => {
+  const t = visible().map(r => `${r.score} · ${r.title}${r.author ? ' — '+r.author : ''}`).join('\n');
+  try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy list', 1500); }
+  catch { $('copy').textContent = 'Copy failed'; }
+};
+$('addForm').onsubmit = async e => {
+  e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
+  $('addMsg').textContent = 'Looking it up…';
+  try {
+    const docs = await olSearch(`q=${enc(q)}`);
+    const doc = docs[0];
+    if (!doc) { $('addMsg').textContent = 'Open Library has nothing by that name. Check the spelling.'; return; }
+    if (results.some(r => r.key === doc.key)) { $('addMsg').textContent = `${doc.title} is already in the list.`; return; }
+    await learnTaste().catch(() => {});
+    results.push(scoreBook(toCand(doc, '', '')));
+    results.sort((a,b) => b.score-a.score); store.set('sf-results', results);
+    $('addQ').value = ''; $('addMsg').textContent = `Added ${doc.title}${doc.authors[0] ? ' by '+doc.authors[0] : ''}.`; render();
+  } catch { $('addMsg').textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
+};
+
+// ---------- book profiles ----------
+function shops(r){
+  const q = enc(`${r.title} ${r.author||''}`.trim()), t = enc(r.title), a = enc(r.author||'');
+  return [
+    ['ThriftBooks','Used, cheap, free shipping over $15',`https://www.thriftbooks.com/browse/?b.search=${q}`,1],
+    ['AbeBooks','Huge used & rare marketplace',`https://www.abebooks.com/servlet/SearchResults?tn=${t}&an=${a}`,1],
+    ['Better World Books','Used, donates books per sale',`https://www.betterworldbooks.com/search/results?q=${q}`,1],
+    ['eBay','Used copies and lots',`https://www.ebay.com/sch/i.html?_nkw=${q}&_sacat=267`,1],
+    ['Biblio','Independent used booksellers',`https://www.biblio.com/search.php?title=${t}&author=${a}`,1],
+    ['Amazon','New and used (see "Other sellers")',`https://www.amazon.com/s?k=${q}&i=stripbooks`,0],
+    ['Bookshop.org','New, supports local stores',`https://bookshop.org/search?keywords=${q}`,0],
+    ['Goodreads','Reviews and your shelves',`https://www.goodreads.com/search?q=${q}`,0],
+    ['WorldCat','Borrow it from a library near you',`https://search.worldcat.org/search?q=${q}`,0],
+  ];
+}
+const plain = d => String(typeof d === 'object' && d ? d.value || '' : d || '')
+  .split(/\n-{3,}|\n\*\*\*/)[0].replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/\[\d+\]:.*$/gm,'').replace(/[*_]{1,2}([^*_]+)[*_]{1,2}/g,'$1').trim();
+const paras = t => t.split(/\n\s*\n|\r\n\r\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p)}</p>`).join('');
+const chips = a => `<div class="kv">${a.map(x => `<span class="chip">${esc(x)}</span>`).join('')}</div>`;
+const gr = (t,a) => `https://www.goodreads.com/search?q=${enc((t+' '+(a||'')).trim())}`;
+let profCache = {};
+async function profileData(r){
+  if (profCache[r.key]) return profCache[r.key];
+  const [work, author, more] = await Promise.all([
+    olGet(r.key).catch(() => ({})),
+    r.akey ? olGet('/authors/' + r.akey).catch(() => ({})) : {},
+    r.author ? olSearch(`author=${enc(r.author)}&sort=editions`).catch(() => []) : []
+  ]);
+  const topic = (r.hits && r.hits[0]) || goodSubjects(r.subjects)[0];
+  const like = topic ? await olSearch(`subject=${enc(topic)}&sort=rating`).catch(() => []) : [];
+  return profCache[r.key] = {work, author, more, like, topic};
+}
+async function openProfile(i){
+  const r = results[i]; if (!r) return;
+  const facts = [r.year && `First published ${r.year}`, r.pages && `About ${r.pages} pages`, r.avg && r.rc>=5 && `${r.avg.toFixed(1)}★ from ${r.rc} Open Library ratings`, r.ed>1 && `${r.ed} editions`].filter(Boolean);
+  $('ptop').innerHTML = `${r.cover ? `<img class="pcover" src="${esc(coverUrl(r.cover,'L'))}" alt="Cover of ${esc(r.title)}">` : `<div class="cover" style="background:#14766d">${esc(r.title)}<small>${esc(r.author)}</small></div>`}
+    <div><h2>${esc(r.title)}</h2><div class="au">${esc(r.author || 'Unknown author')}</div>
+    <div class="facts"><span><b>${r.score}</b> match</span>${r.lib?.s==='to-read' ? '<span>On your want-to-read list</span>' : ''}${r.lib?.s==='read' ? `<span>You read this${r.lib.r ? ' · '+r.lib.r+'★' : ''}</span>` : ''}${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div></div>
+    <button class="pclose" id="pclose">Close</button>`;
+  $('pclose').onclick = closeProfile;
+  const buy = `<h4>Where to buy it${r.lib?.s!=='read' ? ' used' : ''}</h4><p class="note" style="margin-top:0">Each link opens that store's search for this book. Green-edged stores specialise in used copies.</p>
+    <div class="buy">${shops(r).map(([n,d,u,used]) => `<a class="${used?'used':''}" href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</div>`;
+  const fit = r.why?.length ? `<h4>Why it might suit you</h4><div class="foryou">${r.why.map(w => `<p style="margin:2px 0">${esc(w)}.</p>`).join('')}</div>` : '';
+  const seen = r.thumb ? `<h4>Where you saw it</h4><p class="note" style="margin-top:0">At ${esc(r.frame)} in your video.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">` : '';
+  if (!$('prof').open) $('prof').showModal();
+  $('pbody').innerHTML = `${buy}<div style="margin-top:28px">${fit}<div id="pmore"><p class="ploading"><i></i>Fetching details from Open Library…</p></div></div>${seen}`;
+  $('pbody').scrollTop = 0;
+  let P;
+  try { P = await profileData(r); } catch { P = null; }
+  if (location.hash !== '#book-'+i || !$('pmore')) return;
+  if (!P) { $('pmore').innerHTML = '<p class="err">Couldn\'t reach Open Library. The store links above still work.</p>'; return; }
+  const w = P.work || {}, desc = plain(w.description), bio = plain(P.author?.bio);
+  const subs = goodSubjects(w.subjects || r.subjects).slice(0,14);
+  const places = (w.subject_places||[]).slice(0,6), people = (w.subject_people||[]).slice(0,6), times = (w.subject_times||[]).slice(0,4);
+  const more = (P.more||[]).filter(d => d.key !== r.key && d.title).slice(0,6);
+  const like = (P.like||[]).filter(d => d.key !== r.key && d.title && !more.some(m => m.key === d.key)).slice(0,6);
+  const list = ds => `<ul class="sim">${ds.map(d => { const lb = findInLib(d.title, d.authors[0]); return `<li><a href="${esc(gr(d.title, d.authors[0]))}" target="_blank" rel="noopener">${esc(d.title)}</a>${d.authors[0] ? ` — ${esc(d.authors[0])}` : ''}${d.year ? ` (${d.year})` : ''}${lb?.s==='read' ? ` <span class="note">· you read it${lb.r ? ' '+stars(lb.r) : ''}</span>` : ''}</li>`; }).join('')}</ul>`;
+  let h = '';
+  h += `<h4>What it's about</h4>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
+  if (subs.length) h += `<h4>Subjects and genres</h4>${chips(subs)}`;
+  if (places.length || times.length) h += `<h4>Setting</h4>${chips([...places, ...times])}`;
+  if (people.length) h += `<h4>Characters and people</h4>${chips(people)}`;
+  if (bio || P.author?.birth_date) h += `<h4>About ${esc(r.author)}</h4>${P.author?.birth_date ? `<p class="note" style="margin-top:0">Born ${esc(P.author.birth_date)}${P.author.death_date ? ', died ' + esc(P.author.death_date) : ''}</p>` : ''}${bio ? paras(bio.slice(0, 900) + (bio.length>900 ? '…' : '')) : ''}`;
+  if (more.length) h += `<h4>More by ${esc(r.author)}</h4>${list(more)}`;
+  if (like.length) h += `<h4>Highly rated in ${esc(P.topic)}</h4>${list(like)}`;
+  h += `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
+  $('pmore').innerHTML = h;
+}
+function closeProfile(){
+  if ($('prof').open) $('prof').close();
+  if (/^#book-\d+$/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; } }
+}
+$('prof').addEventListener('cancel', e => { e.preventDefault(); closeProfile(); });
+function route(){
+  const m = location.hash.match(/^#book-(\d+)$/);
+  if (m && results[+m[1]]) openProfile(+m[1]);
+  else if ($('prof').open) $('prof').close();
+}
+addEventListener('hashchange', route);
+
+showLib(); render(); ready(); route();
+if (library?.length) learnTaste().catch(() => {});
+})();
