@@ -287,11 +287,12 @@ function paddleLines(rs){
     }
     if (best !== null) join(best, i);
   });
-  return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0}));
+  return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0, box: r.box}));
 }
 let engine = 'paddle';
 async function readFrame(cv, signal, onStep, sizes=SIZES){
-  if (engine === 'paddle') return paddleLines(await PaddleReader.read(cv, onStep, signal));
+  if (engine === 'paddle') return paddleLines(await PaddleReader.read(cv, onStep, signal))
+    .map(l => ({...l, box: l.box && {x0: l.box.x0/cv.width, y0: l.box.y0/cv.height, x1: l.box.x1/cv.width, y1: l.box.y1/cv.height}}));
   const lines = [], total = sizes.length*(STRIPS+BANDS-2); let done = 0;
   // try each way of turning the strip; the upside-down and light-on-dark versions only if needed
   const readCut = async (make, ways, id) => {
@@ -429,6 +430,8 @@ function makeMatcher(){
       ls.forEach((l, i) => { const k = l.strip >= 0 ? l.strip : 'x'+i; (byStrip[k] = byStrip[k] || []).push(l); });
       const strips = Object.values(byStrip);
       f.groups = strips.map(wordBag);
+      // where each spine sits in the photo (0..1), to point it out later
+      f.gbox = strips.map(g => { const bs = g.map(l => l.box).filter(Boolean); return bs.length ? {x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))} : null; });
       f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(l.text)));   // each spine's words, without glued pairs
       strips.forEach((g, gi) => {
         for (const l of g) ask(lineQuery(l.text, l.conf), f, gi);
@@ -514,7 +517,11 @@ function makeMatcher(){
       const lastNames = new Set([...found.values()].flatMap(v => v.doc.authors.map(last)));
       for (const [k, v] of found){ const l = last(v.doc.authors[0] || '');
         if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
-      const cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
+      const cands = [...found.values()].map(({doc, frame, thumb, frameRef, gi}) => {
+        const c = toCand(doc, frame, thumb), b = gi >= 0 && frameRef?.gbox?.[gi];
+        if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; }
+        return c;
+      });
       return {cands, authors: spotAuthors(authorsSeen, works, fr, cands)};
     }
   };
@@ -720,6 +727,7 @@ $('scan').onclick = async () => {
         setP(.1 + (i+p)/fr.length*.75);
       }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
       M.add(f, ls, engine === 'paddle');
+      f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
       f.el?.classList.add('done'); f.canvas = null;
     }
     if (signal.aborted) throw {code:'cancelled'};
@@ -795,17 +803,46 @@ $('clear').onclick = () => {
 };
 document.addEventListener('click', e => {
   const z = e.target.closest?.('[data-z]'); if (!z) return;
-  e.preventDefault(); const r = results[+z.dataset.z]; openPhoto(shots.get(r.frame) || {thumb:r.thumb});
+  e.preventDefault(); const r = results[+z.dataset.z]; openPhoto(shots.get(r.frame) || {thumb:r.thumb}, r.box);
 });
 // open a photo or video frame in a window over the page; tap the picture to zoom in, drag to look around
 let zurl = ''; const shots = new Map();
-function openPhoto(f){
+function openPhoto(f, box){
   if (zurl) { URL.revokeObjectURL(zurl); zurl = ''; }
   const full = f.file && /^image\//.test(f.file.type || '') ? (zurl = URL.createObjectURL(f.file)) : f.thumb;
   const z = $('zoom'); z.classList.remove('big'); $('zimg').src = full || f.thumb;
+  const m = $('zmark'); m.hidden = !box; zbox = box || null;
+  if (box) Object.assign(m.style, {left: box.x0*100+'%', top: box.y0*100+'%', width: (box.x1-box.x0)*100+'%', height: (box.y1-box.y0)*100+'%'});
   if (!z.open) z.showModal();
 }
-$('zimg').onclick = () => { const z = $('zoom'); z.classList.toggle('big'); if (z.classList.contains('big')) { const w = $('zwrap'); w.scrollLeft = (w.scrollWidth - w.clientWidth)/2; w.scrollTop = (w.scrollHeight - w.clientHeight)/2; } };
+let zbox = null;
+$('zimg').onclick = () => {
+  const z = $('zoom'); z.classList.toggle('big'); if (!z.classList.contains('big')) return;
+  const w = $('zwrap'), cx = zbox ? (zbox.x0+zbox.x1)/2 : .5, cy = zbox ? (zbox.y0+zbox.y1)/2 : .5;
+  w.scrollLeft = w.scrollWidth*cx - w.clientWidth/2; w.scrollTop = w.scrollHeight*cy - w.clientHeight/2;
+};
+$('zmark').onclick = () => $('zimg').click();
+// a little room around a spine, so the close-up isn't cut tight to the letters
+function padBox(b){
+  const w = b.x1-b.x0, h = b.y1-b.y0, px = Math.max(w*.25, .01), py = Math.max(h*.06, .01);
+  const r = v => Math.round(v*1000)/1000;
+  return {x0: r(Math.max(0, b.x0-px)), y0: r(Math.max(0, b.y0-py)), x1: r(Math.min(1, b.x1+px)), y1: r(Math.min(1, b.y1+py))};
+}
+function cropSpine(cv, b){
+  try {
+    const sx = b.x0*cv.width, sy = b.y0*cv.height, sw = (b.x1-b.x0)*cv.width, sh = (b.y1-b.y0)*cv.height;
+    const k = Math.min(1, 520/Math.max(sw, sh)), c = document.createElement('canvas'), w = Math.max(1, Math.round(sw*k)), h = Math.max(1, Math.round(sh*k));
+    const up = h > w*1.5;   // an upright spine: turn it so the title reads left to right
+    [c.width, c.height] = up ? [h, w] : [w, h];
+    const x = c.getContext('2d'); if (up) { x.translate(0, w); x.rotate(-Math.PI/2); }
+    x.drawImage(cv, sx, sy, sw, sh, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', .8);
+  } catch { return ''; }
+}
+// the photo with everything but the book dimmed
+function markedImg(src, b){
+  return `<img src="${esc(src)}" alt="Your photo, with the book outlined"><i class="mark" style="left:${b.x0*100}%;top:${b.y0*100}%;width:${(b.x1-b.x0)*100}%;height:${(b.y1-b.y0)*100}%"></i>`;
+}
 $('zclose').onclick = () => $('zoom').close();
 // a book from the "authors spotted" list: add it to the list and open its profile
 document.addEventListener('click', e => {
@@ -908,10 +945,15 @@ async function openProfile(i){
     <p class="note" style="margin-top:0">Shelf Scout can't read store prices itself, so these open each store's search for this book. Green-edged stores specialise in used copies.</p>
     <div class="buy">${shops(r).map(([n,d,u,used]) => `<a class="${used?'used':''}" href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</div>`;
   const fit = r.why?.length ? `<h4>Why it might suit you</h4><div class="foryou">${r.why.map(w => `<p style="margin:2px 0">${esc(w)}.</p>`).join('')}</div>` : '';
-  const seen = r.thumb ? `<h4>Where you saw it</h4><p class="note" style="margin-top:0">At ${esc(r.frame)} in your video.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">` : '';
+  const seen = !r.thumb ? '' : r.box ? `<h4>Where you saw it</h4>
+    <div class="where">
+      ${r.crop ? `<figure><img class="spinecrop" src="${esc(r.crop)}" alt="Close-up of the spine"><figcaption>The spine</figcaption></figure>` : ''}
+      <figure><span class="spot" data-z="${i}" role="button" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</span><figcaption>${esc(r.frame)} · tap to enlarge</figcaption></figure>
+    </div>`
+    : `<h4>Where you saw it</h4><p class="note" style="margin-top:0">${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
   if (!$('prof').open) $('prof').showModal();
   // what it's about first, then prices, then everything else
-  $('pbody').innerHTML = `<div id="pabout"><h4>What it's about</h4><p class="ploading"><i></i>Fetching the description from Open Library…</p></div><div style="margin-top:26px">${buy}</div><div style="margin-top:26px">${fit}<div id="pmore"></div></div>${seen}`;
+  $('pbody').innerHTML = `<div id="pabout"><h4>What it's about</h4><p class="ploading"><i></i>Fetching the description from Open Library…</p></div><div style="margin-top:26px">${buy}</div>${seen ? `<div style="margin-top:26px">${seen}</div>` : ''}<div style="margin-top:26px">${fit}<div id="pmore"></div></div>`;
   $('pbody').scrollTop = 0;
   let P;
   try { P = await profileData(r); } catch { P = null; }
