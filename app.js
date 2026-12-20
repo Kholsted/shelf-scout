@@ -432,6 +432,7 @@ function makeMatcher(){
       f.groups = strips.map(wordBag);
       // where each spine sits in the photo (0..1), to point it out later
       f.gbox = strips.map(g => { const bs = g.map(l => l.box).filter(Boolean); return bs.length ? {x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))} : null; });
+      f.gtext = strips.map(g => g.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim());
       f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(l.text)));   // each spine's words, without glued pairs
       strips.forEach((g, gi) => {
         for (const l of g) ask(lineQuery(l.text, l.conf), f, gi);
@@ -522,7 +523,21 @@ function makeMatcher(){
         if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; }
         return c;
       });
-      return {cands, authors: spotAuthors(authorsSeen, works, fr, cands)};
+      // spines that were read but didn't turn into a book
+      const hit = [...found.values()].filter(v => v.gi >= 0 && v.frameRef?.gbox?.[v.gi]).map(v => ({f: v.frameRef, b: v.frameRef.gbox[v.gi]}));
+      const area = b => Math.max(0, b.x1-b.x0) * Math.max(0, b.y1-b.y0);
+      const inter = (a, b) => area({x0: Math.max(a.x0,b.x0), y0: Math.max(a.y0,b.y0), x1: Math.min(a.x1,b.x1), y1: Math.min(a.y1,b.y1)});
+      const misses = [];
+      for (const f of fr){
+        if (!f.spines || !f.gbox) continue;
+        f.gbox.forEach((b, gi) => {
+          if (!b || hit.some(h => h.f === f && (h.b === b || inter(h.b, b) > .4*area(b)))) return;
+          const text = f.gtext?.[gi] || '', real = words(text).filter(w => /^[a-z]{3,}$/.test(w));
+          if (!real.length || real.join('').length < 5) return;   // price stickers, logos, stray letters
+          misses.push({text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || ''});
+        });
+      }
+      return {cands, authors: spotAuthors(authorsSeen, works, fr, cands), misses};
     }
   };
 }
@@ -691,6 +706,7 @@ async function readShots(imgs){
 function ready(){ $('scan').disabled = !media.length; }
 let results = store.get('sf-results') || [];
 let spotted = store.get('sf-spotted') || [];
+let misses = store.get('sf-misses') || [];   // spines read but not matched to a book
 let tab = 'new';   // which group of results is showing: new, want, read or authors
 let ctl = null;
 $('stop').onclick = () => ctl?.abort();
@@ -731,7 +747,8 @@ $('scan').onclick = async () => {
       f.el?.classList.add('done'); f.canvas = null;
     }
     if (signal.aborted) throw {code:'cancelled'};
-    const {cands, authors} = await M.finish(t => st.textContent = t);
+    const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
+    misses = miss || []; store.set('sf-misses', misses);
     if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also paste the text your phone finds in the photo, or type titles in below.');
     spotted = authors;
     store.set('sf-spotted', spotted);
@@ -757,7 +774,7 @@ const stars = n => '★'.repeat(n);
 const isRead = r => r.lib?.s === 'read';
 function visible(){ return results.filter(r => !isRead(r)); }
 function render(){
-  if (!results.length && !spotted.length) { $('results').hidden = true; return; }
+  if (!results.length && !spotted.length && !misses.length) { $('results').hidden = true; return; }
   $('results').hidden = false;
   const v = visible(), read = results.filter(isRead), strong = v.filter(r => r.score>=65).length;
   $('rtitle').textContent = v.length ? (strong ? `${strong} strong match${strong>1?'es':''} on these shelves` : `${v.length} book${v.length>1?'s':''} new to you on these shelves`) : read.length ? 'Only books you\'ve read here' : 'No titles read, but these authors are here';
@@ -781,7 +798,7 @@ function render(){
       <div class="note">${[a.found ? `${a.found} of their books found above` : 'Name spotted, but no titles could be read', a.read ? `you've read ${a.read}${a.avg ? `, rated ${a.avg.toFixed(1)}★ on average` : ''}` : 'you haven\'t read them yet'].join(' · ')}</div>
       ${a.picks.length ? `<div class="picks">${a.picks.map((p, pi) => pickBtn(p, ai, pi)).join('')}</div>` : ''}</div>`).join('')}</section>`;
   const want = v.filter(r => r.lib?.s === 'to-read');
-  const tabs = [['new', 'New to you', v.length], ['want', 'Want to read', want.length], ['read', 'Read', read.length], ['authors', 'Authors', spotted.length]]
+  const tabs = [['new', 'New to you', v.length], ['want', 'Want to read', want.length], ['read', 'Read', read.length], ['authors', 'Authors', spotted.length], ['miss', 'Not found', misses.length]]
     .filter(([k, , n]) => n || k === 'new');
   if (!tabs.some(([k, , n]) => k === tab && (n || k === 'new'))) tab = 'new';
   if (tab === 'new' && !v.length) tab = (tabs.find(([, , n]) => n) || ['new'])[0];
@@ -791,11 +808,18 @@ function render(){
     tab === 'want' ? want.map(row).join('') :
     tab === 'read' ? `<p class="note">Books on these shelves that you've already read, with your rating.</p>` + read.map(row).join('') :
     tab === 'authors' ? authors :
+    tab === 'miss' ? `<p class="note">Spines the scan could read some text on, but couldn't match to a book. Tap <b>Look it up</b> to search that text, or fix it first in the box above.</p>` +
+      misses.map((m, mi) => `<article class="miss">
+        ${m.crop ? `<img src="${esc(m.crop)}" alt="Close-up of the spine" data-m="${mi}">` : ''}
+        <div><div class="note" style="margin:0">Read as</div><b class="readas">${esc(m.text)}</b>
+          <div class="note" style="margin-top:4px"><a href="#" data-m="${mi}">See it in ${esc(m.frame)}</a></div>
+          <button class="ghost" data-look="${mi}">Look it up</button></div>
+      </article>`).join('') :
     (v.length ? v.map(row).join('') : empty('Nothing new to you was recognised on these shelves. Check the other tabs, or type in a title above.'));
 }
 $('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; render(); });
 $('clear').onclick = () => {
-  results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); $('pasteMsg').textContent = '';
+  results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); misses = []; store.set('sf-misses', []); $('pasteMsg').textContent = '';
   media = []; $('vid').value = ''; $('vidName').textContent = 'or drop them here';
   $('strip').innerHTML = ''; $('statusText').textContent = ''; $('prog').style.width = '0'; $('status').hidden = true;
   $('addMsg').textContent = ''; closeProfile(); render(); ready();
@@ -884,17 +908,29 @@ $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy list', 1500); }
   catch { $('copy').textContent = 'Copy failed'; }
 };
+let lookingUp = -1;   // which "not found" spine the add box is searching for
+$('addQ').addEventListener('input', () => { if (!$('addQ').value) lookingUp = -1; });
+document.addEventListener('click', e => {
+  const m = e.target.closest?.('[data-m]'), l = e.target.closest?.('[data-look]');
+  if (m) { e.preventDefault(); const x = misses[+m.dataset.m]; openPhoto(shots.get(x.frame) || {thumb: x.thumb}, x.box); }
+  if (l) { const i = +l.dataset.look; lookingUp = i; $('addQ').value = misses[i].text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+    $('addForm').scrollIntoView({behavior: 'smooth', block: 'center'}); $('addForm').requestSubmit(); }
+});
 $('addForm').onsubmit = async e => {
   e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
   $('addMsg').textContent = 'Looking it up…';
   try {
-    const docs = await olSearch(`q=${enc(q)}`);
-    const doc = docs[0];
+    let doc = (await olSearch(`q=${enc(q)}`))[0];
+    // garbled spine text: let the spine matcher pick out the title
+    if (!doc && lookingUp >= 0) { const lq = lineQuery(q, 90); if (lq) doc = (await identify(lq)).doc; }
     if (!doc) { $('addMsg').textContent = 'Open Library has nothing by that name. Check the spelling.'; return; }
     if (results.some(r => r.key === doc.key)) { $('addMsg').textContent = `${doc.title} is already in the list.`; return; }
     await learnTaste().catch(() => {});
     results.push(scoreBook(toCand(doc, '', '')));
     results.sort((a,b) => b.score-a.score); store.set('sf-results', results);
+    const c = results.find(r => r.key === doc.key), m = misses[lookingUp];
+    if (m && lookingUp >= 0) { Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop}); misses.splice(lookingUp, 1); store.set('sf-misses', misses); store.set('sf-results', results); }
+    lookingUp = -1;
     $('addQ').value = ''; $('addMsg').textContent = `Added ${doc.title}${doc.authors[0] ? ' by '+doc.authors[0] : ''}.`; render();
   } catch { $('addMsg').textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
 };
