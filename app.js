@@ -696,7 +696,8 @@ async function checkUpdate(){
       $('updateBtn').onclick = () => {
         $('updateBtn').textContent = 'Updating…'; $('updateBtn').disabled = true;
         try { sessionStorage.setItem('sf-updated', live); } catch {}
-        location.replace(location.pathname + '?v=' + live + location.hash);
+        // a never-used address, so neither the phone nor GitHub's servers can hand back a saved copy
+        location.replace(location.pathname + '?v=' + live + '&t=' + Date.now() + location.hash);
       };
     }
   } catch {}
