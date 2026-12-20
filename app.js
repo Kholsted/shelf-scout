@@ -349,6 +349,37 @@ const SIZES = [240, 160];
 // read one frame: overlapping one-spine-wide upright strips, then horizontal bands for books lying flat
 // PaddleOCR gives one piece of text per box; pieces on the same spine (or the same flat book) are grouped,
 // so "title" and "author" can also be looked up together
+// ---------- finding each book in a stack before reading it ----------
+// Books lying in a stack are strips one on top of the other, with a long, nearly level edge between each two.
+// Rows of the photo where nearly the whole width of the stack changes sharply are those edges; the strips between are the spines.
+function stackBands(cv, rs){
+  const hz = rs.filter(r => !r.vertical); if (hz.length < 4) return null;
+  let X0 = Math.min(...hz.map(r => r.box.x0)), X1 = Math.max(...hz.map(r => r.box.x1));
+  const pad = (X1 - X0)*.1; X0 += pad; X1 -= pad;                       // (books in a pile don't all line up at the ends)
+  const W = X1 - X0, H = cv.height; if (W < 40) return null;
+  const k = Math.min(1, 400/W), sw = Math.max(8, Math.round(W*k)), sh = Math.max(8, Math.round(H*k));
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+  const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(cv, X0, 0, W, H, 0, 0, sw, sh);
+  const d = x.getImageData(0, 0, sw, sh).data, g = new Float32Array(sw*sh);
+  for (let p=0; p<sw*sh; p++) g[p] = .3*d[p*4] + .59*d[p*4+1] + .11*d[p*4+2];
+  const sharp = new Uint8Array(sw*sh);
+  for (let yy=1; yy<sh-1; yy++) for (let xx=0; xx<sw; xx++) sharp[yy*sw+xx] = Math.abs(g[(yy+1)*sw+xx] - g[(yy-1)*sw+xx]) > 20 ? 1 : 0;
+  const slack = Math.max(2, Math.round(sw/80)), score = new Float32Array(sh);   // (a tilted photo's edges slant a little)
+  for (let yy=0; yy<sh; yy++){ let n = 0;
+    for (let xx=0; xx<sw; xx++){ for (let dy=-slack; dy<=slack; dy++){ const y2 = yy+dy; if (y2 > 0 && y2 < sh-1 && sharp[y2*sw+xx]) { n++; break; } } }
+    score[yy] = n/sw; }
+  // the edges: runs of rows that change across most of the stack, one edge per run
+  const edges = []; let run = null;
+  for (let yy=0; yy<sh; yy++){
+    if (score[yy] > .6) { if (!run) run = [yy, yy, score[yy], yy]; run[1] = yy; if (score[yy] > run[2]) { run[2] = score[yy]; run[3] = yy; } }
+    else if (run) { edges.push(run[3]/k); run = null; }
+  }
+  if (run) edges.push(run[3]/k);
+  if (edges.length < 3) return null;
+  const bands = [];
+  for (let i=0; i+1<edges.length; i++) if (edges[i+1] - edges[i] > 8) bands.push({y0: edges[i], y1: edges[i+1]});
+  return bands;
+}
 function paddleLines(rs, cv=null){
   const parent = rs.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
   const join = (i, j) => { parent[find(j)] = find(i); };
@@ -402,7 +433,24 @@ function paddleLines(rs, cv=null){
     }
     if (best !== null) join(best, i);
   });
-  return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0, box: r.box}));
+  // a stack of spines found in the photo: each spine's text is one book, whatever the rules above made of it.
+  // (a strip is a spine only if its text fills a good part of its thickness: on a cover, the text is small against the cover)
+  const bands = cv ? stackBands(cv, rs) : null, inBand = new Map();
+  if (bands){
+    const hz = rs.map((r, i) => i).filter(i => !rs[i].vertical);
+    const spineLike = bands.map(b => { const ls = hz.filter(i => { const cy = (rs[i].box.y0+rs[i].box.y1)/2; return cy > b.y0 && cy < b.y1; });
+      if (!ls.length) return null;
+      const t0 = Math.min(...ls.map(i => rs[i].box.y0)), t1 = Math.max(...ls.map(i => rs[i].box.y1));
+      // (and a strip is no more than a few times as thick as its biggest letters: a cover is much taller than its title)
+      const big = Math.max(...ls.map(i => rs[i].box.y1 - rs[i].box.y0));
+      // (and on a spine, at most two lines sit one above the other, "SARAH / J. MAAS"; covers pile up more: "FIRST / LIE / WINS")
+      const depth = Math.max(...ls.map(i => ls.filter(j => over(rs[i].box.x0, rs[i].box.x1, rs[j].box.x0, rs[j].box.x1) > .3).length));
+      return (t1 - t0) >= .45*(b.y1 - b.y0) && (b.y1 - b.y0) <= 4*big && depth <= 2 ? ls : null; });
+    const covered = spineLike.filter(Boolean).flat().length;
+    // (most of the flat text has to sit in spine-shaped strips, or this isn't a stack)
+    if (spineLike.filter(Boolean).length >= 3 && covered >= .6*hz.length) spineLike.forEach((ls, bi) => ls && ls.forEach(i => inBand.set(i, 100000 + bi)));
+  }
+  return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: inBand.has(i) ? inBand.get(i) : find(i), deg: r.vertical ? -90 : 0, box: r.box}));
 }
 let engine = 'paddle';
 // ---------- what the reader saw, before it's searched ----------
@@ -436,7 +484,8 @@ function cleanRead(rs){
     if (real.length < ws.length*.5) continue;                        // mostly gibberish
     if (ws.every(w => PUBW.has(w)) && ws.some(w => !PUBWEAK.has(w))) continue;   // only a publisher's name
     // only a publisher or "edition" (a lone FIRST or FOURTH is often half a title, like FOURTH / WING)
-    if (real.every(w => NOISE.has(w) || STOP.has(w)) && !(real.length === 1 && /^(first|second|third|fourth|fifth|sixth)$/.test(real[0]))) continue;
+    // (one word on its own only if it's a publisher or "edition": "LIBRARY" alone is likely half of "The Library of Flowers")
+    if (real.every(w => NOISE.has(w) || STOP.has(w)) && (real.length >= 2 || PUBW.has(real[0]) || /^(edition|volume|vol|revised|updated|expanded|paperback|bestseller|novel|book|books|series)$/.test(real[0]))) continue;
     out.push({...r, text});
   }
   return out;
@@ -545,14 +594,17 @@ function bagMatch(title, bag, authors=[], authorElsewhere=false){
 }
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
 const PUBNAME = /\b(prentice[- ]?hall|mcgraw[- ]?hill|addison[- ]?wesley|harper ?collins|little,? brown( and company)?|hanover square press|grand central publishing|simon (&|and) schuster|st\.? martin'?s press|random house|penguin books|john wiley( & sons)?|wiley|pearson|springer|o'?reilly|(cambridge|oxford|yale|harvard|princeton) university press|william morrow|bloomsbury|macmillan|hachette|scholastic)\b/gi;
-function lineQuery(text, conf, minConf=45){
+// short: a line of only short words ("L.C. CHU") is kept, for when it's one of several on a spine
+function lineQuery(text, conf, minConf=45, short=false){
   if (conf < minConf || UI.test(text)) return null;
   // keep real-looking words only: Open Library finds nothing if any word in a search is garbage
   const ok = x => /^\d+$/.test(x) ? x.length <= 4 : (x.length >= 2 && x.length <= 16 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x));
   // publishers' names on the same spine only get in the way of the search
   text = text.replace(PUBNAME, ' ');
   const all = words(text), w = all.filter(ok);
-  if (!w.length || !w.some(x => x.length>=4) || w.length < all.length*.5) return null;
+  // (initials, "L.C.", don't count against a line)
+  if (!w.length || (!short && !w.some(x => x.length>=4)) || w.length < all.filter(x => x.length >= 2).length*.5) return null;
+  if (short && !w.some(x => x.length >= 3)) return null;
   return w.slice(0,9).join(' ');
 }
 // is one of the book's authors named in the line?
@@ -695,7 +747,7 @@ function makeMatcher(){
       // each spine's text as a whole first; its lines one by one only if that finds nothing (see finish)
       strips.forEach((g, gi) => {
         // run-together words split before searching when it's plain ("thefinisher"), otherwise kept to try later
-        const qs = g.map(l => lineQuery(l.text, l.conf)).filter(Boolean).map(q => unglue(q, true));
+        const qs = g.map(l => lineQuery(l.text, l.conf, 45, g.length > 1)).filter(Boolean).map(q => unglue(q, true));
         const whole = qs.length > 1 ? [...new Set(qs.join(' ').split(' '))].slice(0,10).join(' ') : qs[0] || '';
         if (whole) ask(whole, f, gi);
         f.gq = f.gq || []; f.gq[gi] = whole;
