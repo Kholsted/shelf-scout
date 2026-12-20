@@ -191,3 +191,16 @@ details.paste[open]>summary::before{content:'−'}
 .active button{min-height:34px;padding:0 12px;font-size:14px}
 button.small{min-height:36px;padding:0 12px;font-size:14px;margin-top:8px}
 .favcount{font:500 14px Inter,sans-serif;color:var(--soft);margin-left:6px}
+
+#bc{border:0;border-radius:14px;padding:14px;width:min(94vw,520px);background:var(--card);color:var(--ink)}
+.bchead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.bcview{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:4/3}
+#bcv{width:100%;height:100%;object-fit:cover;display:block}
+.bcaim{position:absolute;left:12%;right:12%;top:32%;bottom:32%;border:3px solid var(--acc);border-radius:8px;box-shadow:0 0 0 999px #0006}
+#bc.hit .bcaim{border-color:#fff}
+#bcMsg{margin:10px 0 4px;min-height:1.5em}
+.bcfile{display:block;font-size:14px;color:var(--soft);cursor:pointer}
+#bcList{list-style:none;padding:0;margin:10px 0 0;max-height:30vh;overflow:auto}
+#bcList li{padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+#bcList a{text-decoration:none}
+#bcList .pct{color:var(--hot);font-weight:600}

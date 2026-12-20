@@ -1383,6 +1383,114 @@ $('addForm').onsubmit = async e => {
   } catch { $('addMsg').textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
 };
 
+// ---------- barcode scanning: the ISBN barcode on the back of a book (or a QR code with an ISBN) ----------
+let zx = null, bcStream = null, bcTimer = 0, bcBusy = false;
+const bcSeen = new Set();   // codes already handled while the scanner is open: holding a book still doesn't repeat it
+function loadZXing(){
+  if (!zx) zx = new Promise((ok, no) => { const s = document.createElement('script'); s.src = 'vendor/zxing.min.js';
+    s.onload = () => ok(window.ZXing); s.onerror = () => { zx = null; no(new Error('reader')); }; document.head.appendChild(s); });
+  return zx;
+}
+let bcReader = null;
+async function decodeCanvas(cv){
+  const Z = await loadZXing();
+  if (!bcReader) { bcReader = new Z.MultiFormatReader(); const h = new Map();
+    h.set(Z.DecodeHintType.POSSIBLE_FORMATS, [Z.BarcodeFormat.EAN_13, Z.BarcodeFormat.EAN_8, Z.BarcodeFormat.UPC_A, Z.BarcodeFormat.QR_CODE]);
+    h.set(Z.DecodeHintType.TRY_HARDER, true); bcReader.setHints(h); }
+  const warn = console.warn; console.warn = () => {};   // the reader logs every miss, several times a second
+  try { const r = bcReader.decodeWithState(new Z.BinaryBitmap(new Z.HybridBinarizer(new Z.HTMLCanvasElementLuminanceSource(cv))));
+        return {text: r.getText(), fmt: Z.BarcodeFormat[r.getBarcodeFormat()]}; }
+  catch { return null; } finally { console.warn = warn; bcReader.reset(); }
+}
+const isbn13ok = s => /^97[89]\d{10}$/.test(s) && [...s].reduce((t, d, i) => t + (+d)*(i%2 ? 3 : 1), 0) % 10 === 0;
+function isbn10to13(s){ const b = '978' + s.slice(0, 9); let t = 0; for (let i = 0; i < 12; i++) t += (+b[i])*(i%2 ? 3 : 1); return b + (10 - t%10)%10; }
+function isbnFrom(code){
+  const t = code.text.trim();
+  if (code.fmt !== 'QR_CODE') {
+    if (isbn13ok(t)) return {isbn: t};
+    if (code.fmt === 'UPC_A' || /^0?\d{12}$/.test(t)) return {why: 'That\u2019s the price barcode. Look for the one marked ISBN, often inside the front cover.'};
+    return {why: 'That barcode isn\u2019t a book\u2019s ISBN.'};
+  }
+  const d = t.replace(/[-\s]/g, ''), m13 = d.match(/97[89]\d{10}/), m10 = d.match(/(?:isbn|^|\D)(\d{9}[\dX])(?:\D|$)/i);
+  if (m13 && isbn13ok(m13[0])) return {isbn: m13[0]};
+  if (m10) return {isbn: isbn10to13(m10[1])};
+  return {why: 'That QR code doesn\u2019t name a book. Try the ISBN barcode instead.'};
+}
+async function bookByIsbn(isbn){
+  let doc = null;
+  try { doc = (await olSearch(`isbn=${isbn}`, 1))[0]; } catch {}
+  if (!doc) try { doc = (await gbSearch(`isbn:${isbn}`, 1))[0]; if (doc?.gb) doc = await toOL(doc); } catch {}
+  return doc;
+}
+function bcSay(t){ $('bcMsg').textContent = t; }
+async function bcHandle(code){
+  const got = isbnFrom(code);
+  if (!got.isbn) { bcSay(got.why); return; }
+  bcSay(`Looking up ISBN ${got.isbn}…`);
+  const doc = await bookByIsbn(got.isbn);
+  if (!doc) { bcSay(`No book found for ISBN ${got.isbn}. Type the title in \u201cSpotted one it missed?\u201d.`); return; }
+  navigator.vibrate?.(80); $('bc').classList.add('hit'); setTimeout(() => $('bc').classList.remove('hit'), 400);
+  let c = results.find(r => r.key === doc.key), isNew = !c;
+  if (!c) {
+    await learnTaste().catch(() => {});
+    c = scoreBook(toCand(doc, 'scanned barcode', ''));
+    results.push(c); results.sort((a,b) => b.score-a.score); store.set('sf-results', results); render();
+  }
+  const i = results.indexOf(c), what = c.lib?.s === 'read' ? 'you\u2019ve read this' : `<span class="pct">${c.score}% match</span>`;
+  bcSay(`${isNew ? 'Added' : 'Already in your list:'} ${c.title}. Point at the next one.`);
+  if ([...$('bcList').children].some(l => l.dataset.k === c.key)) return;
+  const li = document.createElement('li'); li.dataset.k = c.key;
+  li.innerHTML = `<a href="#book-${i}"><b>${esc(c.title)}</b>${c.author ? ' \u00b7 ' + esc(c.author) : ''}</a> \u2014 ${what}`;
+  li.querySelector('a').onclick = () => bcStop();
+  $('bcList').prepend(li);
+}
+async function bcTick(){
+  const v = $('bcv');
+  if (!bcStream || bcBusy || v.readyState < 2) return;
+  bcBusy = true;
+  try {
+    // only the middle of the picture, where the aiming box is: quicker, and ignores other books' barcodes
+    const w = v.videoWidth, h = v.videoHeight, cw = Math.round(w*.8), ch = Math.round(h*.5);
+    const cv = document.createElement('canvas'), sc = Math.min(1, 900/cw);
+    cv.width = Math.round(cw*sc); cv.height = Math.round(ch*sc);
+    cv.getContext('2d').drawImage(v, (w-cw)/2, (h-ch)/2, cw, ch, 0, 0, cv.width, cv.height);
+    const code = await decodeCanvas(cv);
+    if (code && !bcSeen.has(code.text)) { bcSeen.add(code.text); await bcHandle(code); }
+  } finally { bcBusy = false; }
+}
+function bcStop(){
+  clearInterval(bcTimer); bcTimer = 0;
+  bcStream?.getTracks().forEach(t => t.stop()); bcStream = null; $('bcv').srcObject = null;
+  if ($('bc').open) $('bc').close();
+}
+$('bcOpen').onclick = async () => {
+  $('bcList').innerHTML = ''; bcSeen.clear(); $('bc').showModal();
+  loadZXing().catch(() => bcSay('Couldn\u2019t load the barcode reader. Check your connection.'));
+  if (!navigator.mediaDevices?.getUserMedia) { bcSay('This browser can\u2019t use the camera here. Take a photo of the barcode instead.'); return; }
+  bcSay('Starting the camera…');
+  try {
+    bcStream = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
+    $('bcv').srcObject = bcStream; await $('bcv').play().catch(() => {});
+    bcSay('Hold the barcode inside the box.');
+    bcTimer = setInterval(bcTick, 200);
+  } catch (e) {
+    bcSay(e?.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, or take a photo of the barcode.' : 'Couldn\u2019t start the camera. Take a photo of the barcode instead.');
+  }
+};
+$('bcClose').onclick = () => bcStop();
+$('bc').addEventListener('close', () => bcStop());
+$('bcFile').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  bcSay('Reading the barcode…');
+  try {
+    // a big photo can hide a small barcode's bars; a smaller copy often reads when the full one doesn't
+    let code = null;
+    for (const max of [1600, 900, 2400]) { code = await decodeCanvas(await loadImage(f, max)); if (code) break; }
+    if (!code) { bcSay('No barcode found in that photo. Fill the picture with the barcode and keep it sharp.'); return; }
+    await bcHandle(code);
+  } catch { bcSay('Couldn\u2019t read that photo.'); }
+};
+
 // ---------- book profiles ----------
 function shops(r){
   const q = enc(`${r.title} ${r.author||''}`.trim()), t = enc(r.title), a = enc(r.author||'');
