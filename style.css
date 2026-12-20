@@ -4,6 +4,7 @@
 --acc:#14a89b;--acc2:light-dark(#0c7c72,#3fd3c4);--warn:#e2584b}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
 h1,h2,h3{font-family:Fraunces,Georgia,serif;line-height:1.05;margin:0}
 a{color:inherit}
