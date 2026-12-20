@@ -11,7 +11,7 @@ const store = {
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // header spines
-const cols = ['#e9c46a','#14a89b','#f4a3b5','#fff3f5','#8c2f45','#3fd3c4','#f08a5d','#d9cfc1'];
+const cols = getComputedStyle(document.documentElement).getPropertyValue('--spines').split(',').map(c => c.trim()).filter(Boolean);
 $('spines').innerHTML = Array.from({length:34}, (_,i) =>
   `<i style="height:${30+((i*37)%26)}px;background:${cols[(i*5)%cols.length]};opacity:${.55+((i*13)%5)/10}"></i>`).join('');
 
@@ -96,22 +96,25 @@ function parseCsv(file){
     const fresh = rows.map(r => ({t:r.Title.trim(), a:(r.Author||'').trim(), r:+r['My Rating']||0, s:r['Exclusive Shelf']||'', sh:(r.Bookshelves||'').trim()}));
     const extra = (library||[]).filter(o => !fresh.some(f => norm(f.t)===norm(o.t)));
     library = fresh.concat(extra); taste = null;
-    store.set('sf-lib', library); showLib(); ready();
+    addingLib = false; store.set('sf-lib', library); showLib(); ready();
     $('libStatus').textContent = `Loaded ${fresh.length} books from your export.`;
     learnTaste().catch(() => {});
   }, error: () => { $('libStatus').innerHTML = '<span class="err">Could not read that file.</span>'; }});
 }
+let addingLib = false;
 function showLib(){
+  document.querySelector('.libin').hidden = !!library?.length && !addingLib;
   if (!library?.length) { $('lib').innerHTML = ''; return; }
   const read = library.filter(b => b.s==='read'), rated = read.filter(b => b.r), want = library.filter(b => b.s==='to-read');
   const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
   const fav = {}; rated.filter(b => b.r>=4).forEach(b => fav[b.a] = (fav[b.a]||0)+b.r);
   const top = Object.entries(fav).sort((a,b) => b[1]-a[1]).slice(0,8).map(e => e[0]);
-  $('lib').innerHTML = `<div class="stats"><div><b>${read.length}</b><span>books read</span></div><div><b>${avg}★</b><span>your average rating</span></div><div><b>${want.length}</b><span>on want to read</span></div></div>
-    ${top.length ? `<div class="chips">${top.map(a => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
-    ${read.length && !rated.length ? '<p class="note">No star ratings yet, so matches lean on authors and subjects you\'ve read. The .csv export gives much better matches.</p>' : ''}
-    <p class="note"><a href="#" id="clearLib">Start over</a></p>`;
-  $('clearLib').onclick = e => { e.preventDefault(); library = null; taste = null; store.set('sf-lib', null); showLib(); ready(); $('libStatus').textContent=''; };
+  $('lib').innerHTML = `<div class="stats"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${want.length}</b><span>want to read</span></div></div>
+    ${top.length ? `<div class="chips">${top.slice(0,5).map(a => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
+    ${read.length && !rated.length ? '<p class="note">No star ratings yet. The .csv export gives much better matches.</p>' : ''}
+    <p class="note libact"><a href="#" id="addLib">${addingLib ? 'Done' : 'Add or update'}</a> · <a href="#" id="clearLib">Start over</a></p>`;
+  $('addLib').onclick = e => { e.preventDefault(); addingLib = !addingLib; showLib(); };
+  $('clearLib').onclick = e => { e.preventDefault(); library = null; taste = null; addingLib = false; store.set('sf-lib', null); showLib(); ready(); $('libStatus').textContent=''; };
 }
 function findInLib(title, author){
   if (!library) return null;
@@ -545,7 +548,9 @@ function spotAuthors(seen, works, fr, cands){
 let media = [];
 function setMedia(files){
   media = [...files].filter(f => /^(video|image)\//.test(f.type) || /\.(mov|mp4|m4v|webm|jpe?g|png|webp)$/i.test(f.name));
-  $('vidName').textContent = media.length ? media.map(f => f.name).join(', ') : 'or drop them here';
+  const n = media.length, vids = media.filter(f => /^video\//.test(f.type) || /\.(mov|mp4|m4v|webm)$/i.test(f.name)).length;
+  $('vidName').textContent = !n ? 'or drop them here' : n === 1 ? media[0].name : vids ? `${n} files chosen` : `${n} photos chosen`;
+  $('everyRow').hidden = !vids;
   ready();
 }
 function drop(el, cb){
@@ -667,7 +672,7 @@ async function readShots(imgs){
       if (findInLib(doc.title, a)) continue;
       library.push({t:doc.title, a, r:0, s:'read', sh:''}); added++;
     }
-    taste = null; store.set('sf-lib', library); showLib(); ready();
+    taste = null; addingLib = false; store.set('sf-lib', library); showLib(); ready();
     st.innerHTML = `Added <b>${added}</b> book${added===1?'':'s'} from your screenshots. Screenshots can't show your star ratings, so the .csv export gives better matches.`;
     learnTaste().catch(() => {});
   } catch (e) {
@@ -755,7 +760,7 @@ function render(){
     (r.hits||[]).slice(0,2).forEach(h => tags.push(`<span class="tag t-low">${esc(h)}</span>`));
     const img = r.cover ? coverUrl(r.cover) : r.thumb;
     return `<article class="book${r.score>=80?' top':''}">
-      <a href="#book-${i}"><img class="${r.cover?'cv':''}" src="${esc(img)}" alt="" loading="lazy"></a>
+      <a href="#book-${i}"><img class="${r.cover?'cv':''}" src="${esc(img)}" alt="" loading="lazy"${r.cover && r.thumb ? ` data-alt="${esc(r.thumb)}"` : ''} onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else{this.style.visibility='hidden'}"></a>
       <div><h3><a href="#book-${i}">${esc(r.title)}</a></h3><div class="au">${esc(r.author || 'Unknown author')}${r.year ? ' · ' + r.year : ''}</div>
         <div class="tags">${tags.join('')}</div>${r.why?.length ? `<p class="why">${esc(r.why.join('. '))}.</p>` : ''}</div>
       <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : esc(r.frame || 'typed in')}</span></div>
@@ -772,7 +777,7 @@ function render(){
     .filter(([k, , n]) => n || k === 'new');
   if (!tabs.some(([k, , n]) => k === tab && (n || k === 'new'))) tab = 'new';
   if (tab === 'new' && !v.length) tab = (tabs.find(([, , n]) => n) || ['new'])[0];
-  $('tabs').innerHTML = tabs.map(([k, label, n]) => `<button type="button" role="tab" aria-selected="${k === tab}" class="chip${k === tab ? ' on' : ''}" data-tab="${k}">${label}<span class="cnt">${n}</span></button>`).join('');
+  $('tabs').innerHTML = tabs.map(([k, label, n]) => `<button type="button" role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-tab="${k}">${label}<span class="cnt">${n}</span></button>`).join('');
   const empty = msg => `<p class="note empty">${msg}</p>`;
   $('list').innerHTML =
     tab === 'want' ? want.map(row).join('') :
@@ -892,7 +897,7 @@ async function profileData(r){
 async function openProfile(i){
   const r = results[i]; if (!r) return;
   const facts = [r.year && `First published ${r.year}`, r.pages && `About ${r.pages} pages`, r.avg && r.rc>=5 && `${r.avg.toFixed(1)}★ from ${r.rc} Open Library ratings`, r.ed>1 && `${r.ed} editions`].filter(Boolean);
-  $('ptop').innerHTML = `${r.cover ? `<img class="pcover" src="${esc(coverUrl(r.cover,'L'))}" alt="Cover of ${esc(r.title)}">` : `<div class="cover" style="background:#14766d">${esc(r.title)}<small>${esc(r.author)}</small></div>`}
+  $('ptop').innerHTML = `${r.cover ? `<img class="pcover" src="${esc(coverUrl(r.cover,'L'))}" alt="Cover of ${esc(r.title)}">` : `<div class="cover" style="background:var(--band)">${esc(r.title)}<small>${esc(r.author)}</small></div>`}
     <div><h2>${esc(r.title)}</h2><div class="au">${esc(r.author || 'Unknown author')}</div>
     <div class="facts"><span><b>${r.score}</b> match</span>${r.lib?.s==='to-read' ? '<span>On your want-to-read list</span>' : ''}${r.lib?.s==='read' ? `<span>You read this${r.lib.r ? ' · '+r.lib.r+'★' : ''}</span>` : ''}${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div></div>
     <button class="pclose" id="pclose">Close</button>`;

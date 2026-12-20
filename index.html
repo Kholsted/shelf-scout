@@ -4,18 +4,19 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="17">
+<meta name="app-version" content="18">
+<meta name="theme-color" content="#3b4316">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=17">
+<link rel="stylesheet" href="style.css?v=18">
 </head>
 <body>
 <header>
   <div class="wrap">
     <div class="spines" id="spines" aria-hidden="true"></div>
     <h1>Shelf Scout</h1>
-    <p>Film the shelves at a used bookstore. Shelf Scout reads the spines right here on your device, looks each book up in Open Library, and ranks them against what you've loved on Goodreads. Free, no account, no AI.</p>
+    <p>Snap the shelves at a used bookstore and see which books fit your Goodreads taste.</p>
   </div>
 </header>
 
@@ -24,49 +25,51 @@
   <section class="steps">
     <div class="panel">
       <h2><span class="num">1</span>Your Goodreads library</h2>
-      <p class="hint">Best: on Goodreads go to <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener">My Books → Import and export</a> → <b>Export Library</b> and add the .csv file here; it carries your star ratings. Screenshots of your “Read” shelf also work, but ratings can't be read from them. Saved in this browser.</p>
+      <div class="libin">
+      <p class="hint">Add your Goodreads export (.csv). It has your star ratings, which make the matches much better.</p>
+      <label class="drop" id="csvDrop"><input type="file" id="csv" accept=".csv,text/csv,image/*" multiple><b>Add Goodreads export</b><span>.csv file, or screenshots of your Read shelf</span></label>
       <details class="help">
-        <summary>How to get your export on iPhone</summary>
+        <summary>How do I get my export?</summary>
         <ol>
           <li>In Safari (the Goodreads app can't export), open <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener"><b>goodreads.com/review/import</b></a> and sign in.</li>
           <li>Tap <b>Export Library</b> near the top.</li>
           <li>Wait a minute, then refresh. A link appears under the button, like <b>“Your export from…”</b>.</li>
           <li><b>Press and hold</b> that link and tap <b>Download Linked File</b>. It saves to <b>Files → Downloads</b>.</li>
-          <li>Come back here, tap the box below, then <b>Choose File → Downloads → goodreads_export.csv</b>.</li>
+          <li>Come back here, tap the box above, then <b>Choose File → Downloads → goodreads_export.csv</b>.</li>
         </ol>
-        <p class="note">Page looks cut down or no Export button? Tap <b>aA</b> in Safari's address bar → <b>Request Desktop Website</b>. If the link opens a page of text instead of downloading, tap Share → <b>Save to Files</b>.</p>
+        <p class="note">Page looks cut down or no Export button? Tap <b>aA</b> in Safari's address bar → <b>Request Desktop Website</b>. Screenshots of your Read shelf also work, but can't carry your star ratings.</p>
       </details>
-      <label class="drop" id="csvDrop"><input type="file" id="csv" accept=".csv,text/csv,image/*" multiple><b>Add your Goodreads export .csv (or screenshots)</b><span>or drop them here</span></label>
+      </div>
       <div id="libStatus" class="note" aria-live="polite"></div>
       <div id="lib"></div>
     </div>
     <div class="panel">
-      <h2><span class="num">2</span>Your shelf video</h2>
-      <p class="hint"><b>Photos work far better than video.</b> Stand close and take one photo per section of shelf, about 10–15 spines across, straight on, in good light. Each photo takes a few seconds to read.</p>
-      <label class="drop" id="vidDrop"><input type="file" id="vid" accept="video/*,image/*" multiple><b>Choose a video or photos</b><span id="vidName">or drop them here</span></label>
-      <label class="row" for="every">For video, read one frame every <b id="everyOut">2.0 s</b><input type="range" id="every" min="0.5" max="4" step="0.5" value="2"></label>
+      <h2><span class="num">2</span>Your shelf photos</h2>
+      <p class="hint">Close-up photos, one shelf section each, read best. Videos work too.</p>
+      <label class="drop" id="vidDrop"><input type="file" id="vid" accept="video/*,image/*" multiple><b>Choose photos or a video</b><span id="vidName">or drop them here</span></label>
+      <label class="row" for="every" id="everyRow" hidden>Read one video frame every <b id="everyOut">2.0 s</b><input type="range" id="every" min="0.5" max="4" step="0.5" value="2"></label>
       <div class="go">
         <button id="scan" disabled>Scan the shelves</button>
         <button id="stop" class="ghost" hidden>Stop</button>
       </div>
-      <div class="paste">
-        <label for="pasteText"><b>Missed some? Paste the text from your photo</b></label>
-        <p class="hint">Your phone has its own text reader. If the scan misses spines, copy the text your phone finds in the photo and paste it here.</p>
+      <details class="paste">
+        <summary>Missed books? Paste photo text</summary>
+        <p class="hint">Your phone can copy the text in a photo. Paste it here to find books the scan missed.</p>
         <details class="help">
           <summary>How to copy the text from a photo</summary>
           <ol>
-            <li>Take a photo of the shelf, then open it in the <b>Photos</b> app.</li>
-            <li>Tap the <b>Live Text</b> button at the bottom right (it looks like lines of text inside a square). If you don't see it, press and hold any word on a spine.</li>
-            <li>Tap <b>Copy All</b>. If you only get <b>Select All</b>, tap that and then <b>Copy</b>.</li>
-            <li>Come back here, tap the box below and choose <b>Paste</b>, then tap <b>Find books in this text</b>.</li>
+            <li>Open the shelf photo in the <b>Photos</b> app.</li>
+            <li>Tap the <b>Live Text</b> button at the bottom right. If you don't see it, press and hold any word on a spine.</li>
+            <li>Tap <b>Copy All</b> (or <b>Select All</b>, then <b>Copy</b>).</li>
+            <li>Come back, paste below and tap <b>Find books</b>.</li>
           </ol>
-          <p class="note">Do one photo at a time: each paste adds to your list. On Android, use Google Lens in the Photos app: tap <b>Lens</b>, then <b>Text</b>, then <b>Select all</b> and <b>Copy</b>.</p>
+          <p class="note">One photo at a time: each paste adds to your list. On Android, use Google Lens: <b>Lens → Text → Select all → Copy</b>.</p>
         </details>
-        <textarea id="pasteText" rows="4" placeholder="Paste the text from your shelf photo here"></textarea>
-        <button id="pasteGo" class="ghost" disabled>Find books in this text</button>
+        <textarea id="pasteText" rows="3" placeholder="Paste text here" aria-label="Text from your shelf photo"></textarea>
+        <button id="pasteGo" class="ghost" disabled>Find books</button>
         <span id="pasteMsg" class="note" aria-live="polite"></span>
-      </div>
-      <p class="note">Your video never leaves your device. Only short pieces of recognised text are sent to Open Library to look books up.</p>
+      </details>
+      <p class="note">🔒 Your photos stay on your phone.</p>
     </div>
   </section>
 
@@ -103,6 +106,6 @@
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
 <script src="vendor/ort.wasm.min.js?v=13"></script>
 <script src="paddle.js?v=13"></script>
-<script src="app.js?v=17"></script>
+<script src="app.js?v=18"></script>
 </body>
 </html>
