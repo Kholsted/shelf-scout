@@ -204,3 +204,5 @@ button.small{min-height:36px;padding:0 12px;font-size:14px;margin-top:8px}
 #bcList li{padding:8px 0;border-top:1px solid var(--line);font-size:15px}
 #bcList a{text-decoration:none}
 #bcList .pct{color:var(--hot);font-weight:600}
+
+.claudev{display:block;margin-top:8px}
