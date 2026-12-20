@@ -55,6 +55,8 @@ function pool(n){
   });
 }
 const olq = pool(6);    // Open Library answers most searches in well under a second; several at once saves a lot
+const dropForeign = docs => { for (let i = docs.length-1; i >= 0; i--) if (/\((german|french|spanish|italian|portuguese|japanese|chinese|russian|dutch|polish|korean|turkish|swedish) edition\)/i.test(docs[i].title)) docs.splice(i, 1); };
+const FOREIGN = new Set('le la les des du un une qui que je moi et est pas au aux der die das und ein eine ist nicht el los las del y una por con il lo gli della di che non em os da do não'.split(' '));
 async function olSearch(params, limit=8){
   const ck = limit===8 ? params : params+'#'+limit;
   if (olCache[ck]) return olCache[ck];
@@ -76,8 +78,29 @@ async function olSearch(params, limit=8){
     year:d.first_publish_year||null, subjects:(d.subject||[]).slice(0,40), pages:d.number_of_pages_median||null,
     cover:d.cover_i||null, avg:d.ratings_average||null, rc:d.ratings_count||0, ed:d.edition_count||0
   }));
+  // records for another language's edition ("Zeitdiskrete Signalverarbeitung (German Edition)") are never the spine in front of you
+  dropForeign(docs);
   olCache[ck] = docs; saveOl();
   return docs;
+}
+
+// a book first published in another language is filed under that title ("Moi qui n'ai pas connu les hommes");
+// the English edition's title is the one on the spine. Asked only when needed: it makes searches slower
+async function englishTitles(query){
+  const ck = 'eng|' + query;
+  if (!olCache[ck]) {
+    const r = await fetch(`${OL}/search.json?q=${enc(query)}&limit=10&lang=en&fields=key,title,editions,editions.title,editions.language`);
+    if (!r.ok) throw new Error('Open Library ' + r.status);
+    const j = await r.json(), m = {};
+    for (const d of j.docs || []){
+      const e = d.editions?.docs?.[0], t = d.title || '';
+      if (!e?.title || !(e.language || []).includes('eng') || /\bedition\)/i.test(e.title)) continue;
+      if (!/[^\x00-\x7f]/.test(t) && !words(t).some(w => FOREIGN.has(w))) continue;   // only plainly foreign originals
+      const tw = new Set(words(t)); if (!words(e.title).some(w => tw.has(w))) m[d.key] = e.title;
+    }
+    olCache[ck] = m; saveOl();
+  }
+  return olCache[ck];
 }
 
 // ---------- Google Books: a quicker first try for the searches that read spines ----------
@@ -100,6 +123,7 @@ async function gbSearch(q, limit=10){
     key: 'gb:' + it.id, gb: true, title: v.title || '', authors: v.authors || [], akey: '', year: parseInt(v.publishedDate) || null,
     subjects: v.categories || [], pages: v.pageCount || null, cover: (v.imageLinks?.thumbnail || '').replace(/^http:/, 'https:') || null,
     avg: v.averageRating || null, rc: v.ratingsCount || 0, ed: 0 }; });
+  dropForeign(docs);
   olCache[ck] = docs; saveOl();
   return docs;
 }
@@ -365,15 +389,32 @@ let engine = 'paddle';
 // cover blurbs, stickers and prices only slow the searches down and fill "Not found" with noise
 const BLURB = /#?\s*\d*\s*(new york times|usa today|sunday times|international|national|instant)?\s*best\s*-?\s*sell(ing|er)s?(\s+author)?|\bauthor of\b.*|\bfrom the author\b.*|\ba novel\b|\bnovel$|advance reader'?s?( edition| copy)?|uncorrected proof|not for (re)?sale|now a (major )?(motion picture|netflix|series)|soon to be a\b.*|book club (pick|edition)|bonus content|exclusive edition|only at \w+|deluxe edition|signed (edition|copy)|special edition|a love story|\bwinner of\b.*|\$\s*\d[\d.,]*|\d+\s*%( off)?|\bisbn\b[\d\s-]*/gi;
 const realWord = x => x.length >= 2 && x.length <= 32 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x);
+// publisher names printed on spines ("HarperCollins", "Little, Brown", "Hanover Square Press"), in any order
+const PUBW = new Set('harper collins harpercollins hanover square press little brown company books publishing publishers penguin random house vintage simon schuster st martins martin macmillan hachette berkley avon william morrow grand central atria tor orbit del rey ballantine bantam knopf doubleday scribner riverhead viking putnam dutton mira harlequin sourcebooks bloomsbury quercus headline hodder faber picador anchor pantheon flatiron minotaur ace daw graydon park row ecco perennial voyager and co inc ltd'.split(' '));
+const PUBWEAK = new Set('and books press company publishing publishers co inc ltd'.split(' '));
+// "Created by Tom Clancy and Steve Pieczenik / Written by Jeff Rovin": credits, not the title or the name on the cover
+const CREDIT = /^(created|written|illustrated|translated|edited|narrated|read|adapted|selected|compiled)\s+(by|and)\b|^(with|foreword|introduction|afterword|translated)\b/i;
 function cleanRead(rs){
   const out = [];
+  // a credit line, and every line under it on the same spine
+  const credit = new Set(), byStrip = {};
+  rs.forEach((r, i) => (byStrip[r.strip] = byStrip[r.strip] || []).push(i));
+  for (const ids of Object.values(byStrip)){
+    const c = ids.find(i => CREDIT.test(rs[i].text.trim()));
+    if (c === undefined) continue;
+    const at = rs[c].box ? (rs[c].deg ? rs[c].box.x0 : rs[c].box.y0) : 0;
+    ids.forEach(i => { const b = rs[i].box; if (i === c || (b && rs[c].box && (rs[i].deg ? b.x0 : b.y0) >= at - 2)) credit.add(i); });
+  }
+  rs = rs.filter((_, i) => !credit.has(i));
   for (const r of rs){
     if (r.conf < 62) continue;                                      // the reader itself wasn't sure
+    if (/^[A-Za-z]{2,5}$/.test(r.text.trim()) && /[a-z][A-Z]/.test(r.text)) continue;   // "PecT": a misread scrap, not a word
     const text = r.text.replace(BLURB, ' ').replace(/\s+/g, ' ').trim();
     const ws = words(text).filter(w => /^[a-z]+$/.test(w) && w.length >= 2), real = ws.filter(realWord);   // (initials don't count either way)
     // something worth searching: a real word of 4+ letters, or a few real words ("TJ KLUNE", "IT")
     if (!real.some(w => w.length >= 4) && real.join('').length < 5 && !(real.length === 1 && r.conf >= 93)) continue;
     if (real.length < ws.length*.5) continue;                        // mostly gibberish
+    if (ws.every(w => PUBW.has(w)) && ws.some(w => !PUBWEAK.has(w))) continue;   // only a publisher's name
     // only a publisher or "edition" (a lone FIRST or FOURTH is often half a title, like FOURTH / WING)
     if (real.every(w => NOISE.has(w) || STOP.has(w)) && !(real.length === 1 && /^(first|second|third|fourth|fifth|sixth)$/.test(real[0]))) continue;
     out.push({...r, text});
@@ -446,17 +487,21 @@ function bagMatch(title, bag, authors=[], authorElsewhere=false){
   return (tw.length >= 3 || authorElsewhere) && got.length === tw.length-1 && got.join('').length >= (authorElsewhere ? 6 : 8) ? 1 : 0;
 }
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
+const PUBNAME = /\b(prentice[- ]?hall|mcgraw[- ]?hill|addison[- ]?wesley|harper ?collins|little,? brown( and company)?|hanover square press|grand central publishing|simon (&|and) schuster|st\.? martin'?s press|random house|penguin books|john wiley( & sons)?|wiley|pearson|springer|o'?reilly|(cambridge|oxford|yale|harvard|princeton) university press|william morrow|bloomsbury|macmillan|hachette|scholastic)\b/gi;
 function lineQuery(text, conf, minConf=45){
   if (conf < minConf || UI.test(text)) return null;
   // keep real-looking words only: Open Library finds nothing if any word in a search is garbage
   const ok = x => /^\d+$/.test(x) ? x.length <= 4 : (x.length >= 2 && x.length <= 16 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x));
+  // publishers' names on the same spine only get in the way of the search
+  text = text.replace(PUBNAME, ' ');
   const all = words(text), w = all.filter(ok);
   if (!w.length || !w.some(x => x.length>=4) || w.length < all.length*.5) return null;
   return w.slice(0,9).join(' ');
 }
 // is one of the book's authors named in the line?
 function authorIn(doc, lineW){
-  return doc.authors.some(a => { const l = last(a); return l.length > 2 && lineW.some(x => near(x,l)); });
+  // (a first and last name read as one word, "aniaahlborn", counts; "sanderson" is not "anderson": too little in front)
+  return doc.authors.some(a => { const l = last(a); return l.length > 2 && lineW.some(x => near(x,l) || (l.length >= 5 && x.length >= l.length+3 && x.endsWith(l))); });
 }
 function matchScore(doc, lineW){
   const tw = [...new Set(words(cleanTitle(doc.title)).filter(x => !STOP.has(x)))];
@@ -520,6 +565,32 @@ async function identify(query){
       const cut = aw.length > 1 && first.length >= 3 && lineW.includes(first) && lineW.some(x => x.length >= 4 && l.startsWith(x));
       if (full || cut) authors.add(a);
     }
+  }
+  // a name read as one word ("ANIAAHLBORN SEED"): search the rest, then see if a book's author is the glued word
+  if (!best){
+    const glued = lineW.filter(x => x.length >= 9), rest = lineW.filter(x => x.length < 9);
+    if (glued.length && rest.join('').length >= 4){
+      const more = await olq(() => olSearch(`q=${enc(rest.join(' '))}`, 30)).catch(() => []);
+      for (const d of more){
+        const exp = lineW.flatMap(x => { if (x.length < 9) return [x];
+          const a = d.authors.find(a => { const j = words(a).join(''); return j.length >= 6 && (x.includes(j) || (j.includes(x))); });
+          return a ? words(a) : [x]; });
+        if (exp.length === lineW.length) continue;
+        const s = matchScore(d, exp); if (s > bs) { bs = s; best = d; }
+      }
+    }
+  }
+  // the author is on the spine but none of their titles is: maybe it's filed under its original, foreign title
+  if (!best && docs.some(d => !d.gb && authorIn(d, lineW))){
+    const eng = await olq(() => englishTitles(query)).catch(() => ({}));
+    for (const d of docs) if (eng[d.key]) { const e = {...d, title: eng[d.key]}; const s = matchScore(e, lineW); if (s > bs) { bs = s; best = e; } }
+  }
+  // only an author's full name on the spine, and they've written just one book: that's the book
+  if (!best && authors.size === 1){
+    const [a1] = authors, aw = new Set(words(a1));
+    const theirs = docs.filter(d => d.authors.includes(a1)), titles = new Set(theirs.map(d => norm(cleanTitle(d.title))));
+    const lw = lineW.filter(x => x.length >= 3);
+    if (lw.length >= 2 && lw.every(x => aw.has(x)) && [...aw].filter(x => x.length >= 3).every(x => lw.includes(x)) && titles.size === 1) { best = theirs[0]; bs = 0.75; }
   }
   const au = !!best && authorIn(best, lineW);
   if (best?.gb) best = await olq(() => toOL(best));
