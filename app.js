@@ -207,23 +207,31 @@ async function ocrLines(canvas, psm){
     out.push({text:l.text||'', conf:l.confidence||0});
   return out;
 }
+// grayscale + contrast (+ invert), done by hand: Safari ignores canvas filters
+function tone(c, inv){
+  const x = c.getContext('2d', {willReadFrequently:true}), img = x.getImageData(0, 0, c.width, c.height), d = img.data;
+  for (let i=0;i<d.length;i+=4){
+    let v = (d[i]*.299 + d[i+1]*.587 + d[i+2]*.114 - 128)*1.3 + 128;
+    if (inv) v = 255 - v;
+    d[i] = d[i+1] = d[i+2] = v < 0 ? 0 : v > 255 ? 255 : v;
+  }
+  x.putImageData(img, 0, 0); return c;
+}
 function rotate(src, deg, inv){
   const c = document.createElement('canvas'), x = c.getContext('2d');
   if (deg === 0) { c.width = src.width; c.height = src.height; }
   else { c.width = src.height; c.height = src.width; }
-  x.filter = inv ? 'grayscale(1) invert(1) contrast(1.2)' : 'grayscale(1) contrast(1.2)';
   x.translate(c.width/2, c.height/2); x.rotate(deg*Math.PI/180);
   x.drawImage(src, -src.width/2, -src.height/2);
-  return c;
+  return tone(c, inv);
 }
 // cut a vertical strip out of the frame, turn it so the spine text runs left to right, and enlarge it
 function stripCanvas(src, sx, sw, deg, inv, up){
   const W = sw*up, H = src.height*up, c = document.createElement('canvas'), x = c.getContext('2d');
   c.width = H; c.height = W;
-  x.filter = inv ? 'grayscale(1) invert(1) contrast(1.3)' : 'grayscale(1) contrast(1.3)';
   x.translate(c.width/2, c.height/2); x.rotate(deg*Math.PI/180);
   x.drawImage(src, sx, 0, sw, src.height, -W/2, -H/2, W, H);
-  return c;
+  return tone(c, inv);
 }
 const STRIPS = 18;
 // read one frame: overlapping one-spine-wide strips, plus the whole frame for books lying flat
@@ -260,7 +268,9 @@ function bagMatch(title, bag){
   if (!tw.length || tw.join('').length < 6) return false;
   if (tw.length === 1 && tw[0].length < 6) return false;
   const B = [...bag];
-  const has = t => bag.has(t) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2));
+  // also look inside glued-together words: "seemollow" holds "hollow" with one letter misread
+  const inside = (x,t) => t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
+  const has = t => bag.has(t) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
   const got = tw.filter(has);
   if (got.length === tw.length) return true;
   // one unreadable word is fine on a longer title, if the words that were read are substantial
@@ -269,10 +279,10 @@ function bagMatch(title, bag){
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
 function lineQuery(text, conf, minConf=45){
   if (conf < minConf || UI.test(text)) return null;
-  const w = words(text).filter(x => x.length>1 || /\d/.test(x));
-  if (!w.length || !w.some(x => x.length>=4)) return null;
-  const wordy = w.filter(x => /\d/.test(x) || (/[aeiouy]/.test(x) && x.length<=16 && !/(.)\1\1/.test(x))).length / w.length;
-  if (wordy < .75) return null;
+  // keep real-looking words only: Open Library finds nothing if any word in a search is garbage
+  const ok = x => /^\d+$/.test(x) ? x.length <= 4 : (x.length >= 2 && x.length <= 16 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x));
+  const all = words(text), w = all.filter(ok);
+  if (!w.length || !w.some(x => x.length>=4) || w.length < all.length*.5) return null;
   return w.slice(0,9).join(' ');
 }
 function matchScore(doc, lineW){
@@ -289,7 +299,11 @@ function matchScore(doc, lineW){
 }
 async function identify(query){
   const lineW = query.split(' ');
-  const docs = await olq(() => olSearch(`q=${enc(query)}`));
+  let docs = await olq(() => olSearch(`q=${enc(query)}`));
+  // nothing for every word together: search for any of the longer words and let matching sort it out
+  const longer = lineW.filter(x => x.length >= 3 && !STOP.has(x));
+  if (!docs.some(d => matchScore(d, lineW)) && longer.length >= 2)
+    docs = docs.concat(await olq(() => olSearch(`q=${enc(longer.join(' OR '))}`, 20)));
   let best = null, bs = 0;
   const authors = new Set();
   for (const d of docs){
