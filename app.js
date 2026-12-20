@@ -53,11 +53,12 @@ function pool(n){
   });
 }
 const olq = pool(4);
-async function olSearch(params){
-  if (olCache[params]) return olCache[params];
+async function olSearch(params, limit=8){
+  const ck = limit===8 ? params : params+'#'+limit;
+  if (olCache[ck]) return olCache[ck];
   let r;
   for (let attempt=0; attempt<3; attempt++){
-    r = await fetch(`${OL}/search.json?${params}&limit=8&fields=${FIELDS}`);
+    r = await fetch(`${OL}/search.json?${params}&limit=${limit}&fields=${FIELDS}`);
     if (r.status !== 429 && r.status < 500) break;
     await sleep(1500*(attempt+1));
   }
@@ -68,7 +69,7 @@ async function olSearch(params){
     year:d.first_publish_year||null, subjects:(d.subject||[]).slice(0,40), pages:d.number_of_pages_median||null,
     cover:d.cover_i||null, avg:d.ratings_average||null, rc:d.ratings_count||0, ed:d.edition_count||0
   }));
-  olCache[params] = docs; saveOl();
+  olCache[ck] = docs; saveOl();
   return docs;
 }
 async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
@@ -215,6 +216,56 @@ function rotate(src, deg, inv){
   x.drawImage(src, -src.width/2, -src.height/2);
   return c;
 }
+// cut a vertical strip out of the frame, turn it so the spine text runs left to right, and enlarge it
+function stripCanvas(src, sx, sw, deg, inv, up){
+  const W = sw*up, H = src.height*up, c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = H; c.height = W;
+  x.filter = inv ? 'grayscale(1) invert(1) contrast(1.3)' : 'grayscale(1) contrast(1.3)';
+  x.translate(c.width/2, c.height/2); x.rotate(deg*Math.PI/180);
+  x.drawImage(src, sx, 0, sw, src.height, -W/2, -H/2, W, H);
+  return c;
+}
+const STRIPS = 18;
+// read one frame: overlapping one-spine-wide strips, plus the whole frame for books lying flat
+async function readFrame(cv, signal, onStep){
+  const lines = [];
+  const step = cv.width/STRIPS, sw = step*2, up = Math.min(3, Math.max(1, 240/sw));
+  for (let s=0; s<STRIPS-1 && !signal.aborted; s++){
+    let best = 0;
+    // most English spines read top-to-bottom (-90); try the other way and light-on-dark only if needed
+    for (const [deg, inv] of [[-90,0],[-90,1],[90,0],[90,1]]){
+      if (deg === 90 && best >= 70) break;
+      if (inv && best >= 80) continue;
+      for (const l of await ocrLines(stripCanvas(cv, s*step, sw, deg, inv, up), 3)){
+        lines.push({...l, strip:s, deg});
+        if (lineQuery(l.text, l.conf)) best = Math.max(best, l.conf);
+      }
+    }
+    onStep?.((s+1)/(STRIPS+1));
+  }
+  for (const inv of [0,1]) { if (signal.aborted) break; (await ocrLines(rotate(cv, 0, inv), 3)).forEach(l => lines.push({...l, strip:-1, deg:0})); }
+  onStep?.(1);
+  return lines;
+}
+// every word seen in a frame, plus pairs glued together ("hol low" -> "hollow")
+function wordBag(lines){
+  const bag = new Set();
+  for (const l of lines){ if (l.conf < 35) continue;
+    const w = words(l.text); w.forEach((x,i) => { bag.add(x); if (w[i+1]) bag.add(x + w[i+1]); }); }
+  return bag;
+}
+// with the author known to be on the shelf, accept a title whose words all appear somewhere in the frame
+function bagMatch(title, bag){
+  const tw = words(cleanTitle(title)).filter(x => !STOP.has(x));
+  if (!tw.length || tw.join('').length < 6) return false;
+  if (tw.length === 1 && tw[0].length < 6) return false;
+  const B = [...bag];
+  const has = t => bag.has(t) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2));
+  const got = tw.filter(has);
+  if (got.length === tw.length) return true;
+  // one unreadable word is fine on a longer title, if the words that were read are substantial
+  return tw.length >= 3 && got.length === tw.length-1 && got.join('').length >= 8;
+}
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
 function lineQuery(text, conf, minConf=45){
   if (conf < minConf || UI.test(text)) return null;
@@ -232,7 +283,7 @@ function matchScore(doc, lineW){
   const au = doc.authors.some(a => { const l = last(a); return l.length>2 && has(l); });
   if (hit < 1 && !(hit >= .75 && tw.length >= 4)) return 0;
   if (tw.join('').length < 5 && !au) return 0;
-  if (tw.length === 1 && !au && lineW.length > 3) return 0;
+  if (tw.length === 1 && !au) return 0;   // a lone word like 'Sorceress' is too easy to mismatch
   if (lineW.length > tw.length + 6) return 0;
   return hit + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
 }
@@ -240,8 +291,18 @@ async function identify(query){
   const lineW = query.split(' ');
   const docs = await olq(() => olSearch(`q=${enc(query)}`));
   let best = null, bs = 0;
-  for (const d of docs){ const s = matchScore(d, lineW); if (s > bs) { bs = s; best = d; } }
-  return best ? {doc:best, strength:bs} : null;
+  const authors = new Set();
+  for (const d of docs){
+    const s = matchScore(d, lineW); if (s > bs) { bs = s; best = d; }
+    for (const a of d.authors){
+      const aw = words(a), l = aw[aw.length-1] || '', first = aw[0] || '';
+      const full = l.length >= 5 && lineW.some(x => near(x,l));
+      // a cut-off name like "Terry Prat" still counts when the first name is there too
+      const cut = aw.length > 1 && first.length >= 3 && lineW.includes(first) && lineW.some(x => x.length >= 4 && l.startsWith(x));
+      if (full || cut) authors.add(a);
+    }
+  }
+  return {doc:best, strength:bs, authors:[...authors]};
 }
 
 // ---------- media ----------
@@ -269,7 +330,7 @@ $('csv').onchange = e => { libFiles(e.target.files); e.target.value = ''; };
 $('vid').onchange = e => setMedia(e.target.files);
 $('every').oninput = e => $('everyOut').textContent = (+e.target.value).toFixed(1) + ' s';
 
-const MAXF = 40;
+const MAXF = 15;
 const toBlobURL = cv => cv.toDataURL('image/jpeg', .62);
 const fit = (w,h,max=1600) => { const k = Math.min(1, max/Math.max(w,h)); return [Math.round(w*k), Math.round(h*k)]; };
 function sig(cv){
@@ -297,14 +358,14 @@ async function frames(signal, onFrame){
     if (signal.aborted || out.length >= MAXF) break;
     const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
     try {
-      if (isImg) { prev = null; push(await loadImage(file), file.name); }
+      if (isImg) { prev = null; push(await loadImage(file, 2400), file.name); }
       else {
         const url = URL.createObjectURL(file);
         try {
           const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
           await new Promise((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error('decode')); });
           const step = +$('every').value, dur = v.duration || 0;
-          const cv = document.createElement('canvas'); [cv.width, cv.height] = fit(v.videoWidth, v.videoHeight); const cx = cv.getContext('2d');
+          const cv = document.createElement('canvas'); [cv.width, cv.height] = fit(v.videoWidth, v.videoHeight, 1920); const cx = cv.getContext('2d');
           for (let t = Math.min(.3, dur/2); t < dur && out.length < MAXF && !signal.aborted; t += step){
             v.currentTime = t; await new Promise(r => v.onseeked = r);
             cx.drawImage(v, 0, 0, cv.width, cv.height);
@@ -372,29 +433,40 @@ $('scan').onclick = async () => {
     await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the text reader… ${Math.round(m.progress*100)}%`; });
 
     const found = new Map(), lookups = [], seenQ = new Set(); let lines = 0;
+    const keep = (doc, strength, f) => { const old = found.get(doc.key); if (!old || old.strength < strength) found.set(doc.key, {doc, strength, frame:f.label, thumb:f.thumb}); };
+    const ask = (q, f) => {
+      if (!q || seenQ.has(q)) return; seenQ.add(q); lines++;
+      lookups.push(identify(q).then(m => { m.authors.forEach(a => f.authors.add(a)); if (m.doc) keep(m.doc, m.strength, f); }).catch(() => {}));
+    };
     for (let i=0;i<fr.length && !signal.aborted;i++){
-      const f = fr[i];
-      // spines can read either way up, and text can be dark-on-light or light-on-dark
-      for (const [deg, inv] of [[90,0],[90,1],[-90,0],[-90,1],[0,0],[0,1]]){
-        if (signal.aborted) break;
-        st.textContent = `Reading spines in frame ${i+1} of ${fr.length}… ${found.size} books found`;
-        const ls = await ocrLines(rotate(f.canvas, deg, inv), 3);
-        for (const l of ls){
-          const q = lineQuery(l.text, l.conf); if (!q || seenQ.has(q)) continue;
-          seenQ.add(q); lines++;
-          lookups.push(identify(q).then(m => {
-            if (!m) return;
-            const old = found.get(m.doc.key);
-            if (!old || old.strength < m.strength) found.set(m.doc.key, {...m, frame:f.label, thumb:f.thumb});
-          }).catch(() => {}));
-        }
-      }
+      const f = fr[i]; f.authors = new Set();
+      const ls = await readFrame(f.canvas, signal, p => {
+        st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${found.size} books found so far`;
+        setP(.1 + (i+p)/fr.length*.75);
+      });
+      f.bag = wordBag(ls);
+      for (const l of ls) ask(lineQuery(l.text, l.conf), f);
+      // all readable lines on one strip together often make "title + author"
+      const groups = {};
+      for (const l of ls) { const q = lineQuery(l.text, l.conf); if (q && l.strip >= 0) (groups[l.strip+'/'+l.deg] = groups[l.strip+'/'+l.deg] || []).push(q); }
+      for (const g of Object.values(groups)) if (g.length > 1) ask(g.join(' ').split(' ').slice(0,10).join(' '), f);
       f.el?.classList.add('done'); f.canvas = null;
-      setP(.1 + (i+1)/fr.length*.8);
     }
     if (signal.aborted) throw {code:'cancelled'};
     st.textContent = `Looking up ${lines} pieces of text on Open Library…`;
     await Promise.all(lookups);
+    // shelves are sorted by author: check each author's other books against every word seen on that shelf
+    const authorsSeen = new Set(fr.flatMap(f => [...(f.authors||[])]));
+    for (const [doc] of [...found.values()].map(v => [v.doc])) doc.authors.slice(0,1).forEach(a => authorsSeen.add(a));
+    if (authorsSeen.size) st.textContent = `Checking other books by ${[...authorsSeen].slice(0,3).join(', ')}${authorsSeen.size>3 ? '…' : ''}`;
+    await Promise.all([...authorsSeen].slice(0,15).map(a => olq(() => olSearch(`author=${enc(a)}&sort=editions`, 60)).then(works => {
+      for (const f of fr) for (const d of works)
+        if (d.authors.some(x => last(x) === last(a)) && f.bag && bagMatch(d.title, f.bag)) keep(d, 1.2, f);
+    }).catch(() => {})));
+    // the same book often has several Open Library records; keep one per title and author
+    const byTitle = new Map();
+    for (const v of found.values()){ const k = bookKey(v.doc.title, v.doc.authors[0]); const o = byTitle.get(k); if (!o || v.doc.ed > o.doc.ed) byTitle.set(k, v); }
+    found.clear(); byTitle.forEach(v => found.set(v.doc.key, v));
     let cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
     if (!cands.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in below.');
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
