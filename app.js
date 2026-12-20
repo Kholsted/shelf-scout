@@ -17,7 +17,7 @@ $('spines').innerHTML = Array.from({length:34}, (_,i) =>
 
 // ---------- text helpers ----------
 // printed on spines but never part of a title: ignored when checking how much of a spine a title explains
-const NOISE = new Set('edition second third fourth fifth sixth revised updated expanded covers volume vol book books novel bestseller international new york times press publishing publishers penguin vintage classics random house harper paperback library'.split(' '));
+const NOISE = new Set('pantheon knopf doubleday scribner bantam ballantine anchor picador tor orbit ace daw del rey edition second third fourth fifth sixth revised updated expanded covers volume vol book books novel bestseller international new york times press publishing publishers penguin vintage classics random house harper paperback library'.split(' '));
 const STOP = new Set('the a an of and in on to for with by at from is or as'.split(' '));
 const words = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
   .replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
@@ -79,8 +79,53 @@ async function olSearch(params, limit=8){
   olCache[ck] = docs; saveOl();
   return docs;
 }
+
+// ---------- Google Books: a quicker first try for the searches that read spines ----------
+// No key: everyone without one shares Google's daily limit, so when it says no we leave it alone for a while
+// and Open Library does the searching, as before.
+const GB = 'https://www.googleapis.com/books/v1/volumes';
+let gbOffUntil = store.get('sf-gboff') || 0;
+async function gbSearch(q, limit=10){
+  const ck = 'gb|' + q + '|' + limit;
+  if (olCache[ck]) return olCache[ck];
+  if (Date.now() < gbOffUntil) throw new Error('Google Books resting');
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 3000);
+  let r;
+  try { r = await fetch(`${GB}?q=${enc(q)}&maxResults=${limit}&printType=books&fields=items(id,volumeInfo(title,authors,publishedDate,categories,pageCount,averageRating,ratingsCount,imageLinks/thumbnail))`, {signal: ac.signal}); }
+  finally { clearTimeout(tm); }
+  if (r.status === 429 || r.status === 403) { gbOffUntil = Date.now() + 20*60e3; store.set('sf-gboff', gbOffUntil); throw new Error('Google Books limit'); }
+  if (!r.ok) throw new Error('Google Books ' + r.status);
+  const j = await r.json();
+  const docs = (j.items || []).map(it => { const v = it.volumeInfo || {}; return {
+    key: 'gb:' + it.id, gb: true, title: v.title || '', authors: v.authors || [], akey: '', year: parseInt(v.publishedDate) || null,
+    subjects: v.categories || [], pages: v.pageCount || null, cover: (v.imageLinks?.thumbnail || '').replace(/^http:/, 'https:') || null,
+    avg: v.averageRating || null, rc: v.ratingsCount || 0, ed: 0 }; });
+  olCache[ck] = docs; saveOl();
+  return docs;
+}
+// a plain text search: Google Books if it will answer, otherwise Open Library
+async function searchQ(q, limit=8){
+  try { return await gbSearch(q, Math.max(10, limit)); }
+  catch { return olSearch(`q=${enc(q)}`, limit); }
+}
+// a book Google found, as Open Library has it: Open Library has the subjects, editions and descriptions the rest uses
+async function toOL(d){
+  if (!d?.gb) return d;
+  const ck = 'gbol|' + d.key;
+  if (!(ck in olCache)) {
+    let o = null;
+    try {
+      const docs = await olSearch(`title=${enc(cleanTitle(d.title))}${d.authors[0] ? `&author=${enc(last(d.authors[0]))}` : ''}`);
+      const t = norm(cleanTitle(d.title));
+      o = docs.find(x => norm(cleanTitle(x.title)) === t) || docs.find(x => norm(x.title).startsWith(t) || t.startsWith(norm(cleanTitle(x.title)))) || null;
+      if (o && d.authors[0] && !o.authors.some(a => last(a) === last(d.authors[0]))) o = null;
+    } catch { return {...d, ed: 5}; }
+    olCache[ck] = o; saveOl();
+  }
+  return olCache[ck] || {...d, ed: 5};   // not on Open Library: keep Google's record
+}
 async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
-const coverUrl = (id, size='M') => id ? `https://covers.openlibrary.org/b/id/${id}-${size}.jpg` : '';
+const coverUrl = (id, size='M') => !id ? '' : /^https?:/.test(id) ? id : `https://covers.openlibrary.org/b/id/${id}-${size}.jpg`;
 
 const JUNK = /new york times|bestseller|reviewed|nouvelles|staff pick|large print|book club|readers? guide|accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
 function goodSubjects(list){
@@ -316,8 +361,28 @@ function paddleLines(rs){
   return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0, box: r.box}));
 }
 let engine = 'paddle';
+// ---------- what the reader saw, before it's searched ----------
+// cover blurbs, stickers and prices only slow the searches down and fill "Not found" with noise
+const BLURB = /#?\s*\d*\s*(new york times|usa today|sunday times|international|national|instant)?\s*best\s*-?\s*sell(ing|er)s?(\s+author)?|\bauthor of\b.*|\bfrom the author\b.*|\ba novel\b|\bnovel$|advance reader'?s?( edition| copy)?|uncorrected proof|not for (re)?sale|now a (major )?(motion picture|netflix|series)|soon to be a\b.*|book club (pick|edition)|bonus content|exclusive edition|only at \w+|deluxe edition|signed (edition|copy)|special edition|a love story|\bwinner of\b.*|\$\s*\d[\d.,]*|\d+\s*%( off)?|\bisbn\b[\d\s-]*/gi;
+const realWord = x => x.length >= 2 && x.length <= 32 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x);
+function cleanRead(rs){
+  const out = [];
+  for (const r of rs){
+    if (r.conf < 62) continue;                                      // the reader itself wasn't sure
+    const text = r.text.replace(BLURB, ' ').replace(/\s+/g, ' ').trim();
+    const ws = words(text).filter(w => /^[a-z]+$/.test(w) && w.length >= 2), real = ws.filter(realWord);   // (initials don't count either way)
+    // something worth searching: a real word of 4+ letters, or a few real words ("TJ KLUNE", "IT")
+    if (!real.some(w => w.length >= 4) && real.join('').length < 5 && !(real.length === 1 && r.conf >= 93)) continue;
+    if (real.length < ws.length*.5) continue;                        // mostly gibberish
+    // only a publisher or "edition" (a lone FIRST or FOURTH is often half a title, like FOURTH / WING)
+    if (real.every(w => NOISE.has(w) || STOP.has(w)) && !(real.length === 1 && /^(first|second|third|fourth|fifth|sixth)$/.test(real[0]))) continue;
+    out.push({...r, text});
+  }
+  return out;
+}
 async function readFrame(cv, signal, onStep, sizes=SIZES){
-  if (engine === 'paddle') return paddleLines(await PaddleReader.read(cv, onStep, signal))
+  // (lines are grouped into books first, with everything the reader saw, and cleaned after)
+  if (engine === 'paddle') return cleanRead(paddleLines(await PaddleReader.read(cv, onStep, signal)))
     .map(l => ({...l, box: l.box && {x0: l.box.x0/cv.width, y0: l.box.y0/cv.height, x1: l.box.x1/cv.width, y1: l.box.y1/cv.height}}));
   const lines = [], total = sizes.length*(STRIPS+BANDS-2); let done = 0;
   // try each way of turning the strip; the upside-down and light-on-dark versions only if needed
@@ -422,7 +487,7 @@ async function pairLookup(I, J, qI = '', qJ = ''){
   // either half on its own is often the author's name or the title, which finds the book even when the other half is garbled
   // (each half's own search already ran while reading the spines, so those come from the cache)
   const qs = [ws.join(' OR '), qI || ri.filter(w => w.length >= 2).join(' '), qJ || rj.filter(w => w.length >= 2).join(' ')].filter(q => q.replace(/ /g, '').length >= 4);
-  const docs = (await Promise.all(qs.map((q, n) => olq(() => olSearch(`q=${enc(q)}`, n ? 8 : 30)).catch(() => [])))).flat();
+  const docs = (await Promise.all(qs.map((q, n) => olq(() => n ? searchQ(q) : olSearch(`q=${enc(q)}`, 30)).catch(() => [])))).flat();
   const common = (a, b) => { let m = 0; for (let x=0; x<a.length; x++) for (let y=0; y<b.length; y++){ let k = 0; while (a[x+k] && a[x+k] === b[y+k]) k++; if (k > m) m = k; } return m; };
   const named = (d, bag) => d.authors.some(a => words(a).filter(n => n.length >= 3).some(l => [...bag].some(w => w === l || near(w, l) || (l.length >= 5 && w.length >= 5 && common(w, l) >= 5))));
   let best = null, bs = 0;
@@ -433,11 +498,11 @@ async function pairLookup(I, J, qI = '', qJ = ''){
     const sc = s + Math.log10(1 + (d.ed || 0))/10;
     if (sc > bs) { bs = sc; best = d; }
   }
-  return best;
+  return best?.gb ? olq(() => toOL(best)) : best;
 }
 async function identify(query){
   const lineW = query.split(' ');
-  let docs = await olq(() => olSearch(`q=${enc(query)}`));
+  let docs = await olq(() => searchQ(query));
   // nothing for every word together: search for any of the longer words and let matching sort it out
   const longer = lineW.filter(x => x.length >= 3 && !STOP.has(x));
   if (!docs.some(d => matchScore(d, lineW)) && longer.length >= 2)
@@ -456,7 +521,9 @@ async function identify(query){
       if (full || cut) authors.add(a);
     }
   }
-  return {doc:best, strength:bs, au: !!best && authorIn(best, lineW), authors:[...authors]};
+  const au = !!best && authorIn(best, lineW);
+  if (best?.gb) best = await olq(() => toOL(best));
+  return {doc:best, strength:bs, au, authors:[...authors]};
 }
 
 // ---------- from text to books ----------
@@ -620,7 +687,7 @@ function makeMatcher(){
           if (!real.length || real.join('').length < 5) return;   // price stickers, logos, stray letters
           // just the name or title of a book already found here (an author's name printed apart from the title)
           const known = new Set([...found.values()].filter(v => v.frameRef === f).flatMap(v => [...words(v.doc.title), ...v.doc.authors.flatMap(words)]));
-          if (real.filter(w => [...known].some(k => near(w, k))).length >= Math.max(1, .6*real.length)) return;
+          if (real.filter(w => [...known].some(k => near(w, k) || (w.length >= 4 && k.length >= 4 && w.slice(0, 4) === k.slice(0, 4)))).length >= Math.max(1, .6*real.length)) return;
           misses.push({text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || ''});
         });
       }
@@ -1049,7 +1116,7 @@ $('addForm').onsubmit = async e => {
   e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
   $('addMsg').textContent = 'Looking it up…';
   try {
-    let doc = (await olSearch(`q=${enc(q)}`))[0];
+    let doc = (await searchQ(q))[0]; if (doc?.gb) doc = await toOL(doc);
     // garbled spine text: let the spine matcher pick out the title
     if (!doc && lookingUp >= 0) { const lq = lineQuery(q, 90); if (lq) doc = (await identify(lq)).doc; }
     if (!doc) { $('addMsg').textContent = 'Open Library has nothing by that name. Check the spelling.'; return; }
@@ -1088,7 +1155,7 @@ let profCache = {};
 async function profileData(r){
   if (profCache[r.key]) return profCache[r.key];
   const [work, author, more] = await Promise.all([
-    olGet(r.key).catch(() => ({})),
+    /^gb:/.test(r.key) ? fetch(`${GB}/${r.key.slice(3)}?fields=volumeInfo(description)`).then(x => x.json()).then(j => ({description: (j.volumeInfo?.description || '').replace(/<[^>]+>/g, ' ')})).catch(() => ({})) : olGet(r.key).catch(() => ({})),
     r.akey ? olGet('/authors/' + r.akey).catch(() => ({})) : {},
     r.author ? olSearch(`author=${enc(r.author)}&sort=editions`).catch(() => []) : []
   ]);
