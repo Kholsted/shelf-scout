@@ -486,7 +486,8 @@ $('scan').onclick = async () => {
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
     store.set('sf-results', results);
     setP(1);
-    st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'} in ${fr.length} frames.`;
+    const nRead = results.filter(isRead).length;
+    st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
     render(); $('results').scrollIntoView({behavior:'smooth'});
   } catch (e) {
     if (e?.code === 'cancelled') st.textContent = 'Stopped.';
@@ -501,13 +502,14 @@ function toCand(doc, frame, thumb){
 
 // ---------- results ----------
 const stars = n => '★'.repeat(n);
-function visible(){ const sr = $('showRead').checked; return results.filter(r => sr || r.lib?.s !== 'read'); }
+const isRead = r => r.lib?.s === 'read';
+function visible(){ return results.filter(r => !isRead(r)); }
 function render(){
   if (!results.length) { $('results').hidden = true; return; }
   $('results').hidden = false;
-  const v = visible(), hidden = results.length - v.length;
-  $('rtitle').textContent = v.length ? `${v.filter(r => r.score>=65).length} strong matches on these shelves` : 'Nothing to show';
-  $('list').innerHTML = v.map(r => {
+  const v = visible(), read = results.filter(isRead), strong = v.filter(r => r.score>=65).length;
+  $('rtitle').textContent = v.length ? (strong ? `${strong} strong match${strong>1?'es':''} on these shelves` : `${v.length} book${v.length>1?'s':''} new to you on these shelves`) : 'Only books you\'ve read here';
+  const row = r => {
     const i = results.indexOf(r), tags = [];
     if (r.lib?.s==='to-read') tags.push('<span class="tag t-want">On your want-to-read list</span>');
     if (r.lib?.s==='read') tags.push(`<span class="tag t-read">You read this${r.lib.r ? ' · '+stars(r.lib.r) : ''}</span>`);
@@ -519,9 +521,17 @@ function render(){
         <div class="tags">${tags.join('')}</div>${r.why?.length ? `<p class="why">${esc(r.why.join('. '))}.</p>` : ''}</div>
       <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : 'typed in'}</span></div>
     </article>`;
-  }).join('') + (hidden ? `<p class="empty">${hidden} book${hidden>1?'s':''} you've read ${hidden>1?'are':'is'} hidden.</p>` : '');
+  };
+  $('list').innerHTML = v.map(row).join('') +
+    (read.length ? `<section class="readlist"><h3>Also on this shelf: ${read.length} book${read.length>1?'s':''} you've read</h3>${read.map(row).join('')}</section>` : '');
 }
-$('showRead').onchange = render;
+$('clear').onclick = () => {
+  results = []; store.set('sf-results', []);
+  media = []; $('vid').value = ''; $('vidName').textContent = 'or drop them here';
+  $('strip').innerHTML = ''; $('statusText').textContent = ''; $('prog').style.width = '0'; $('status').hidden = true;
+  $('addMsg').textContent = ''; closeProfile(); render(); ready();
+  scrollTo({top: 0, behavior: 'smooth'});
+};
 document.addEventListener('click', e => {
   const z = e.target.closest?.('[data-z]'); if (!z) return;
   e.preventDefault(); $('zimg').src = results[+z.dataset.z].thumb; $('zoom').showModal();
