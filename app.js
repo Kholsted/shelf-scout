@@ -603,6 +603,7 @@ async function readShots(imgs){
 function ready(){ $('scan').disabled = !media.length; }
 let results = store.get('sf-results') || [];
 let spotted = store.get('sf-spotted') || [];
+let showAuthors = false;   // the authors list stays tucked away until asked for
 let ctl = null;
 $('stop').onclick = () => ctl?.abort();
 $('scan').onclick = async () => {
@@ -685,13 +686,16 @@ function render(){
     </article>`;
   };
   const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' · want to read' : ''}</button>`;
-  const authors = spotted.length ? `<section class="authors"><h3>Authors spotted on these shelves</h3>
+  const authors = !spotted.length ? '' : !showAuthors
+    ? `<section class="authors"><button class="ghost" id="authToggle">Show authors spotted on these shelves (${spotted.length})</button></section>`
+    : `<section class="authors"><button class="ghost" id="authToggle">Hide authors spotted on these shelves</button><h3 style="margin-top:18px">Authors spotted on these shelves</h3>
     <p class="note">Bookstores shelve by author, so check the spines near these names. These are their books you haven't read that best fit your taste. Tap one to add it to your list and see its profile.</p>
     ${spotted.map((a, ai) => `<div class="auth"><b class="n">${esc(a.name)}</b>
       <div class="note">${[a.found ? `${a.found} of their books found above` : 'Name spotted, but no titles could be read', a.read ? `you've read ${a.read}${a.avg ? `, rated ${a.avg.toFixed(1)}★ on average` : ''}` : 'you haven\'t read them yet'].join(' · ')}</div>
-      ${a.picks.length ? `<div class="picks">${a.picks.map((p, pi) => pickBtn(p, ai, pi)).join('')}</div>` : ''}</div>`).join('')}</section>` : '';
-  $('list').innerHTML = v.map(row).join('') + authors +
-    (read.length ? `<section class="readlist"><h3>Also on this shelf: ${read.length} book${read.length>1?'s':''} you've read</h3>${read.map(row).join('')}</section>` : '');
+      ${a.picks.length ? `<div class="picks">${a.picks.map((p, pi) => pickBtn(p, ai, pi)).join('')}</div>` : ''}</div>`).join('')}</section>`;
+  $('list').innerHTML = v.map(row).join('') +
+    (read.length ? `<section class="readlist"><h3>Also on this shelf: ${read.length} book${read.length>1?'s':''} you've read</h3>${read.map(row).join('')}</section>` : '') + authors;
+  $('authToggle')?.addEventListener('click', () => { showAuthors = !showAuthors; render(); if (showAuthors) $('authToggle').scrollIntoView({behavior:'smooth', block:'start'}); });
 }
 $('clear').onclick = () => {
   results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); $('pasteMsg').textContent = '';
