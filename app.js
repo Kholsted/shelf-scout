@@ -241,6 +241,10 @@ function bandCanvas(src, sy, sh, deg, inv, up){
   x.drawImage(src, 0, sy, src.width, sh, -W/2, -H/2, W, H);
   return tone(c, inv);
 }
+function shrink(src, max){
+  const [w, h] = fit(src.width, src.height, max); if (w === src.width) return src;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.drawImage(src, 0, 0, w, h); return c;
+}
 const STRIPS = 18, BANDS = 14;
 // letters read best at different sizes on different shelves, so every strip is read at two sizes
 const SIZES = [240, 160];
@@ -270,7 +274,8 @@ async function readFrame(cv, signal, onStep, sizes=SIZES){
       await readCut((deg, inv) => bandCanvas(cv, s*bstep, bh, deg, inv, bup), [[0,0],[0,1],[180,0],[180,1]], k*1000+100+s);
   }
   // and the whole frame once, which catches big lettering the strips cut in half
-  for (const inv of [0,1]) { if (signal.aborted) break; (await ocrLines(rotate(cv, 0, inv), 3)).forEach(l => lines.push({...l, strip:-1, deg:0})); }
+  const small = shrink(cv, 2000);
+  for (const inv of [0,1]) { if (signal.aborted) break; (await ocrLines(rotate(small, 0, inv), 3)).forEach(l => lines.push({...l, strip:-1, deg:0})); }
   onStep?.(1);
   return lines;
 }
@@ -283,14 +288,21 @@ function wordBag(lines){
   return bag;
 }
 // with the author known to be on the shelf, accept a title whose words all appear somewhere in the frame
-function bagMatch(title, bag){
-  const tw = words(cleanTitle(title)).filter(x => !STOP.has(x));
+function bagMatch(title, bag, authors=[]){
+  const aw = new Set(authors.flatMap(words)), all = words(cleanTitle(title));
+  // a "title" that is just the author's name ("George Orwell", "The Worlds of Robert A. Heinlein") proves nothing
+  const tw = all.filter(x => !STOP.has(x) && !aw.has(x));
   if (!tw.length || tw.join('').length < 6) return false;
   if (tw.length === 1 && tw[0].length < 6) return false;
   const B = [...bag];
   // also look inside glued-together words: "seemollow" holds "hollow" with one letter misread
   const inside = (x,t) => t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
+  // the whole title glued together, as some readers give it: "thewellofascension"
+  const glued = all.join('');
+  if (glued.length >= 10 && B.some(x => x.length >= glued.length-1 && (x.includes(glued) || inside(x, glued)))) return true;
   const has = t => bag.has(t) || (t.length >= 4 && bag.has(t.replace(/s$/,''))) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
+  // a one-word title must be read as a word of its own, not found inside a longer one
+  if (tw.length === 1) return bag.has(tw[0]) || B.some(x => near(x, tw[0]));
   const got = tw.filter(has);
   if (got.length === tw.length) return true;
   // one unreadable word is fine on a longer title, if the words that were read are substantial
@@ -323,7 +335,8 @@ function matchScore(doc, lineW){
   const aw = doc.authors.flatMap(words).filter(x => x.length >= 3);
   const content = lineW.filter(x => !STOP.has(x));
   const covered = content.filter(x => tw.some(t => near(x,t)) || aw.some(a => near(x,a))).length;
-  if (covered < content.length*.5) return 0;
+  // a one-word title needs the rest of the line to be its author: "Writing as Richard Bachman" is not "On Writing"
+  if (covered < content.length*(tw.length === 1 ? .75 : .5)) return 0;
   return got.length/tw.length + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
 }
 async function identify(query){
@@ -348,6 +361,90 @@ async function identify(query){
     }
   }
   return {doc:best, strength:bs, au: !!best && authorIn(best, lineW), authors:[...authors]};
+}
+
+// ---------- from text to books ----------
+// collects the lines read from each photo (or pasted), looks them up, and works out which books and authors are there
+function makeMatcher(){
+  const found = new Map(), lookups = [], seenQ = new Set(), fr = []; let asked = 0;
+  const keep = (doc, strength, f) => { const old = found.get(doc.key); if (!old || old.strength < strength) found.set(doc.key, {doc, strength, frame:f.label, thumb:f.thumb, frameRef:f}); };
+  const ask = (q, f) => {
+    if (!q || seenQ.has(q)) return; seenQ.add(q); asked++;
+    lookups.push(identify(q).then(m => { m.authors.forEach(a => f.authors.add(a)); if (m.doc) { keep(m.doc, m.strength, f); if (m.au) f.authors.add(m.doc.authors[0]); } }).catch(() => {}));
+  };
+  return {
+    found,
+    // ls: [{text, conf, strip, deg}]; lines on the same strip are also tried together, which often makes "title + author"
+    add(f, ls){
+      fr.push(f); f.authors = f.authors || new Set(); f.bag = wordBag(ls);
+      for (const l of ls) ask(lineQuery(l.text, l.conf), f);
+      const groups = {};
+      for (const l of ls) { const q = lineQuery(l.text, l.conf); if (q && l.strip >= 0) (groups[l.strip+'/'+l.deg] = groups[l.strip+'/'+l.deg] || []).push(q); }
+      for (const g of Object.values(groups)) if (g.length > 1) ask(g.join(' ').split(' ').slice(0,10).join(' '), f);
+    },
+    async finish(say){
+      say(`Looking up ${asked} pieces of text on Open Library…`);
+      await Promise.all(lookups);
+      // shelves are sorted by author: check each author's other books against every word seen on that shelf
+      const authorsSeen = new Set(fr.flatMap(f => [...f.authors]));
+      // "Anderson" read out of "Sanderson" is not a second author
+      for (const a of [...authorsSeen]){ const l = last(a);
+        if ([...authorsSeen].some(o => { const ol = last(o); return ol !== l && ol.length > l.length && ol.includes(l); })) authorsSeen.delete(a); }
+      if (authorsSeen.size) say(`Checking other books by ${[...authorsSeen].slice(0,3).join(', ')}${authorsSeen.size>3 ? '…' : ''}`);
+      const works = {};
+      await Promise.all([...authorsSeen].slice(0,15).map(a => olq(() => olSearch(`author=${enc(a)}&sort=editions`, 60)).then(ws => {
+        works[a] = ws.filter(d => d.authors.some(x => last(x) === last(a)));
+        for (const f of fr) for (const d of works[a]) if (f.bag && bagMatch(d.title, f.bag, d.authors)) keep(d, 1.2, f);
+      }).catch(() => {})));
+      // same title by different authors (two books called "Blood Heir"): prefer the author whose name is on the shelf
+      await Promise.all([...found.values()].filter(v => v.frameRef && !authorIn(v.doc, [...v.frameRef.bag])).map(v =>
+        olq(() => olSearch(`title=${enc(cleanTitle(v.doc.title))}`, 20)).then(docs => {
+          const bag = [...v.frameRef.bag];
+          const better = docs.find(d => norm(d.title) === norm(v.doc.title) && authorIn(d, bag));
+          if (better) { found.delete(v.doc.key); found.set(better.key, {...v, doc:better}); }
+        }).catch(() => {})));
+      // the same book often has several Open Library records; keep one per title and author
+      const byTitle = new Map();
+      for (const v of found.values()){ const k = bookKey(v.doc.title, v.doc.authors[0]); const o = byTitle.get(k); if (!o || v.doc.ed > o.doc.ed) byTitle.set(k, v); }
+      found.clear(); byTitle.forEach(v => found.set(v.doc.key, v));
+      // and one per title: the same title under a junk author ("Editorial World") loses to the well-known record
+      const best = new Map();
+      for (const [k, v] of found){ const t = norm(v.doc.title), o = best.get(t);
+        if (!o) best.set(t, k); else if (v.doc.ed > found.get(o).doc.ed) { found.delete(o); best.set(t, k); } else found.delete(k); }
+      // "ANDERSON" is often just part of "SANDERSON": drop a book whose author's name sits inside another found author's
+      // a book titled with the name of an author on the shelf ("George Orwell") means the name was read, not that book
+      const names = new Set([...authorsSeen].map(norm));
+      for (const [k, v] of found) if (names.has(norm(v.doc.title))) found.delete(k);
+      const lastNames = new Set([...found.values()].flatMap(v => v.doc.authors.map(last)));
+      for (const [k, v] of found){ const l = last(v.doc.authors[0] || '');
+        if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
+      const cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
+      return {cands, authors: spotAuthors(authorsSeen, works, fr, cands)};
+    }
+  };
+}
+// authors on the shelf: one with a book found, or whose full name (a real first name, not initials) was read in one photo
+function spotAuthors(seen, works, fr, cands){
+  const byLast = new Map();
+  for (const a of seen){
+    const aw = words(a), l = last(a), given = aw.slice(0,-1).filter(x => x.length >= 3);
+    const nFound = cands.filter(c => last(c.author) === l).length;
+    const named = l.length >= 4 && given.length && fr.some(f => { const B = [...(f.bag||[])]; return B.some(x => near(x,l)) && given.some(g => B.some(x => near(x,g))); });
+    if (!nFound && !named) continue;
+    const o = byLast.get(l);
+    if (!o || (works[a]?.length||0) > (works[o.name]?.length||0)) byLast.set(l, {name:a, nFound, works:works[a] || o?.works || []});
+  }
+  const T = taste || {A:{}};
+  return [...byLast.entries()].slice(0,8).map(([l, v]) => {
+    const have = new Set(cands.map(c => norm(c.title)));
+    const picks = v.works.filter(d => !have.has(norm(d.title)))
+      .map(d => scoreBook(toCand(d, '', ''))).filter(c => !isRead(c))
+      .filter((c,i,arr) => arr.findIndex(x => norm(x.title) === norm(c.title)) === i)
+      .sort((a,b) => b.score-a.score).slice(0,4);
+    const A = T.A[l];
+    const rated = A ? A.books.filter(b => b.r) : [];
+    return {name:v.name, found:v.nFound, read:A?.n || 0, avg: rated.length ? rated.reduce((s,b) => s+b.r, 0)/rated.length : 0, picks};
+  }).sort((a,b) => (b.read - a.read) || (b.found - a.found));
 }
 
 // ---------- media ----------
@@ -414,7 +511,8 @@ async function frames(signal, onFrame, onScan){
     if (signal.aborted || out.length >= MAXF) break;
     const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
     try {
-      if (isImg) { prev = null; push(await loadImage(file, 2400), file.name); }
+      // photos: a small copy for the thumbnail now; the one to read is loaded when it's read
+      if (isImg) { prev = null; push(await loadImage(file, 1200), file.name); out[out.length-1].canvas = null; out[out.length-1].file = file; }
       else {
         const url = URL.createObjectURL(file);
         try {
@@ -486,6 +584,7 @@ async function readShots(imgs){
 // ---------- scan ----------
 function ready(){ $('scan').disabled = !media.length; }
 let results = store.get('sf-results') || [];
+let spotted = store.get('sf-spotted') || [];
 let ctl = null;
 $('stop').onclick = () => ctl?.abort();
 $('scan').onclick = async () => {
@@ -503,56 +602,23 @@ $('scan').onclick = async () => {
     st.textContent = 'Loading the text reader (first time only, about 10 MB)…';
     await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the text reader… ${Math.round(m.progress*100)}%`; });
 
-    const found = new Map(), lookups = [], seenQ = new Set(); let lines = 0;
-    const keep = (doc, strength, f) => { const old = found.get(doc.key); if (!old || old.strength < strength) found.set(doc.key, {doc, strength, frame:f.label, thumb:f.thumb, frameRef:f}); };
-    const ask = (q, f) => {
-      if (!q || seenQ.has(q)) return; seenQ.add(q); lines++;
-      lookups.push(identify(q).then(m => { m.authors.forEach(a => f.authors.add(a)); if (m.doc) { keep(m.doc, m.strength, f); if (m.au) f.authors.add(m.doc.authors[0]); } }).catch(() => {}));
-    };
+    const M = makeMatcher();
     for (let i=0;i<fr.length && !signal.aborted;i++){
-      const f = fr[i]; f.authors = new Set();
-      const ls = await readFrame(f.canvas, signal, p => {
-        st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${found.size} books found so far`;
+      const f = fr[i];
+      // photos are loaded for reading only now, one at a time, to spare the phone's memory
+      const cv = f.canvas || await loadImage(f.file, 2400);
+      const ls = await readFrame(cv, signal, p => {
+        st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${M.found.size} books found so far`;
         setP(.1 + (i+p)/fr.length*.75);
       }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
-      f.bag = wordBag(ls);
-      for (const l of ls) ask(lineQuery(l.text, l.conf), f);
-      // all readable lines on one strip together often make "title + author"
-      const groups = {};
-      for (const l of ls) { const q = lineQuery(l.text, l.conf); if (q && l.strip >= 0) (groups[l.strip+'/'+l.deg] = groups[l.strip+'/'+l.deg] || []).push(q); }
-      for (const g of Object.values(groups)) if (g.length > 1) ask(g.join(' ').split(' ').slice(0,10).join(' '), f);
+      M.add(f, ls);
       f.el?.classList.add('done'); f.canvas = null;
     }
     if (signal.aborted) throw {code:'cancelled'};
-    st.textContent = `Looking up ${lines} pieces of text on Open Library…`;
-    await Promise.all(lookups);
-    // shelves are sorted by author: check each author's other books against every word seen on that shelf
-    const authorsSeen = new Set(fr.flatMap(f => [...(f.authors||[])]));
-    // "Anderson" read out of "Sanderson" is not a second author
-    for (const a of [...authorsSeen]){ const l = last(a);
-      if ([...authorsSeen].some(o => { const ol = last(o); return ol !== l && ol.length > l.length && ol.includes(l); })) authorsSeen.delete(a); }
-    if (authorsSeen.size) st.textContent = `Checking other books by ${[...authorsSeen].slice(0,3).join(', ')}${authorsSeen.size>3 ? '…' : ''}`;
-    await Promise.all([...authorsSeen].slice(0,15).map(a => olq(() => olSearch(`author=${enc(a)}&sort=editions`, 60)).then(works => {
-      for (const f of fr) for (const d of works)
-        if (d.authors.some(x => last(x) === last(a)) && f.bag && bagMatch(d.title, f.bag)) keep(d, 1.2, f);
-    }).catch(() => {})));
-    // same title by different authors (two books called "Blood Heir"): prefer the author whose name is on the shelf
-    await Promise.all([...found.values()].filter(v => v.frameRef && !authorIn(v.doc, [...v.frameRef.bag])).map(v =>
-      olq(() => olSearch(`title=${enc(cleanTitle(v.doc.title))}`, 20)).then(docs => {
-        const bag = [...v.frameRef.bag];
-        const better = docs.find(d => norm(d.title) === norm(v.doc.title) && authorIn(d, bag));
-        if (better) { found.delete(v.doc.key); found.set(better.key, {...v, doc:better}); }
-      }).catch(() => {})));
-    // the same book often has several Open Library records; keep one per title and author
-    const byTitle = new Map();
-    for (const v of found.values()){ const k = bookKey(v.doc.title, v.doc.authors[0]); const o = byTitle.get(k); if (!o || v.doc.ed > o.doc.ed) byTitle.set(k, v); }
-    found.clear(); byTitle.forEach(v => found.set(v.doc.key, v));
-    // "ANDERSON" is often just part of "SANDERSON": drop a book whose author's name sits inside another found author's
-    const lastNames = new Set([...found.values()].flatMap(v => v.doc.authors.map(last)));
-    for (const [k, v] of found){ const l = last(v.doc.authors[0] || '');
-      if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
-    let cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
-    if (!cands.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in below.');
+    const {cands, authors} = await M.finish(t => st.textContent = t);
+    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. On iPhone, the "paste text from your photo" option reads spines far better. You can also type titles in below.');
+    spotted = authors;
+    store.set('sf-spotted', spotted);
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
     store.set('sf-results', results);
     setP(1);
@@ -575,10 +641,10 @@ const stars = n => '★'.repeat(n);
 const isRead = r => r.lib?.s === 'read';
 function visible(){ return results.filter(r => !isRead(r)); }
 function render(){
-  if (!results.length) { $('results').hidden = true; return; }
+  if (!results.length && !spotted.length) { $('results').hidden = true; return; }
   $('results').hidden = false;
   const v = visible(), read = results.filter(isRead), strong = v.filter(r => r.score>=65).length;
-  $('rtitle').textContent = v.length ? (strong ? `${strong} strong match${strong>1?'es':''} on these shelves` : `${v.length} book${v.length>1?'s':''} new to you on these shelves`) : 'Only books you\'ve read here';
+  $('rtitle').textContent = v.length ? (strong ? `${strong} strong match${strong>1?'es':''} on these shelves` : `${v.length} book${v.length>1?'s':''} new to you on these shelves`) : read.length ? 'Only books you\'ve read here' : 'No titles read, but these authors are here';
   const row = r => {
     const i = results.indexOf(r), tags = [];
     if (r.lib?.s==='to-read') tags.push('<span class="tag t-want">On your want-to-read list</span>');
@@ -589,14 +655,20 @@ function render(){
       <a href="#book-${i}"><img class="${r.cover?'cv':''}" src="${esc(img)}" alt="" loading="lazy"></a>
       <div><h3><a href="#book-${i}">${esc(r.title)}</a></h3><div class="au">${esc(r.author || 'Unknown author')}${r.year ? ' · ' + r.year : ''}</div>
         <div class="tags">${tags.join('')}</div>${r.why?.length ? `<p class="why">${esc(r.why.join('. '))}.</p>` : ''}</div>
-      <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : 'typed in'}</span></div>
+      <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : esc(r.frame || 'typed in')}</span></div>
     </article>`;
   };
-  $('list').innerHTML = v.map(row).join('') +
+  const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' · want to read' : ''}</button>`;
+  const authors = spotted.length ? `<section class="authors"><h3>Authors spotted on these shelves</h3>
+    <p class="note">Bookstores shelve by author, so check the spines near these names. These are their books you haven't read that best fit your taste. Tap one to add it to your list and see its profile.</p>
+    ${spotted.map((a, ai) => `<div class="auth"><b class="n">${esc(a.name)}</b>
+      <div class="note">${[a.found ? `${a.found} of their books found above` : 'Name spotted, but no titles could be read', a.read ? `you've read ${a.read}${a.avg ? `, rated ${a.avg.toFixed(1)}★ on average` : ''}` : 'you haven\'t read them yet'].join(' · ')}</div>
+      ${a.picks.length ? `<div class="picks">${a.picks.map((p, pi) => pickBtn(p, ai, pi)).join('')}</div>` : ''}</div>`).join('')}</section>` : '';
+  $('list').innerHTML = v.map(row).join('') + authors +
     (read.length ? `<section class="readlist"><h3>Also on this shelf: ${read.length} book${read.length>1?'s':''} you've read</h3>${read.map(row).join('')}</section>` : '');
 }
 $('clear').onclick = () => {
-  results = []; store.set('sf-results', []);
+  results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); $('pasteMsg').textContent = '';
   media = []; $('vid').value = ''; $('vidName').textContent = 'or drop them here';
   $('strip').innerHTML = ''; $('statusText').textContent = ''; $('prog').style.width = '0'; $('status').hidden = true;
   $('addMsg').textContent = ''; closeProfile(); render(); ready();
@@ -607,6 +679,40 @@ document.addEventListener('click', e => {
   e.preventDefault(); $('zimg').src = results[+z.dataset.z].thumb; $('zoom').showModal();
 });
 $('zclose').onclick = () => $('zoom').close();
+// a book from the "authors spotted" list: add it to the list and open its profile
+document.addEventListener('click', e => {
+  const b = e.target.closest?.('[data-pick]'); if (!b) return;
+  const [ai, pi] = b.dataset.pick.split('/').map(Number), a = spotted[ai], p = a?.picks[pi]; if (!p) return;
+  let i = results.findIndex(r => r.key === p.key);
+  if (i < 0) { results.push({...p, frame:`look near ${a.name}`, thumb:''}); results.sort((x,y) => y.score-x.score); store.set('sf-results', results); render(); i = results.findIndex(r => r.key === p.key); }
+  location.hash = '#book-' + i;
+});
+
+// ---------- pasted text (Live Text on iPhone, Google Lens on Android) ----------
+$('pasteText').oninput = () => { $('pasteGo').disabled = !$('pasteText').value.trim(); };
+$('pasteGo').onclick = async () => {
+  const msg = $('pasteMsg'), raw = $('pasteText').value.split(/\n+/).map(t => t.trim()).filter(Boolean).slice(0, 150);
+  if (!raw.length) return;
+  $('pasteGo').disabled = true;
+  try {
+    if (library?.length) { msg.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste(); }
+    // each line alone, and each line with its neighbours, since a spine's title and author often come out as separate lines
+    const ls = [];
+    raw.forEach((t, i) => { ls.push({text:t, conf:95, strip:i>>1, deg:0}); ls.push({text:t, conf:95, strip:1000+((i+1)>>1), deg:0}); });
+    const M = makeMatcher();
+    M.add({label:'pasted text', thumb:'', authors:new Set()}, ls);
+    const {cands, authors} = await M.finish(t => msg.textContent = t);
+    let added = 0;
+    for (const c of cands) if (!results.some(r => r.key === c.key)) { results.push(scoreBook(c)); added++; }
+    for (const a of authors) { const i = spotted.findIndex(x => last(x.name) === last(a.name)); if (i < 0) spotted.push(a); else spotted[i] = a; }
+    results.sort((a,b) => b.score-a.score); store.set('sf-results', results); store.set('sf-spotted', spotted);
+    msg.innerHTML = cands.length || authors.length
+      ? `Found <b>${cands.length}</b> book${cands.length===1?'':'s'}${added < cands.length ? ` (${added} new to the list)` : ''}${authors.length ? ` and ${authors.length} author${authors.length>1?'s':''}` : ''}. Paste another photo's text to add more.`
+      : 'No books recognised in that text. Check it\'s the text from a shelf photo.';
+    if (added || authors.length) { $('pasteText').value = ''; render(); $('results').scrollIntoView({behavior:'smooth'}); }
+  } catch { msg.textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
+  finally { $('pasteGo').disabled = !$('pasteText').value.trim(); }
+};
 $('zoom').onclick = e => { if (e.target === $('zoom')) $('zoom').close(); };
 $('copy').onclick = async () => {
   const t = visible().map(r => `${r.score} · ${r.title}${r.author ? ' — '+r.author : ''}`).join('\n');

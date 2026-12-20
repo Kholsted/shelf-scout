@@ -121,3 +121,13 @@ footer{padding:0 20px 40px}
 .update.done{background:light-dark(#e3f6f3,#0f2b28);color:var(--ink)}
 .update.done button{background:var(--acc);color:#04201d}
 .stars{color:#e9a23b;letter-spacing:1px}
+.paste{margin-top:22px;padding-top:18px;border-top:1px solid var(--line)}
+.paste textarea{width:100%;box-sizing:border-box;margin:10px 0;padding:10px;border-radius:10px;font:inherit;font-size:16px;background:var(--bg);color:var(--ink);border:1px solid var(--line);resize:vertical}
+.paste button{margin-right:10px}
+.authors{margin-top:30px}
+.authors h3{margin:0 0 4px}
+.auth{padding:14px 0;border-top:1px solid var(--line)}
+.auth b.n{font-size:1.1em}
+.auth .picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
+.auth .picks button{font-size:.92em;padding:6px 12px;text-align:left}
+#pasteMsg{display:block;margin-top:8px}

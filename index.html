@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="11">
+<meta name="app-version" content="12">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <header>
@@ -49,6 +49,23 @@
         <button id="scan" disabled>Scan the shelves</button>
         <button id="stop" class="ghost" hidden>Stop</button>
       </div>
+      <div class="paste">
+        <label for="pasteText"><b>Best on iPhone: paste the text from your photo</b></label>
+        <p class="hint">Your iPhone reads spines far better than this app can. Copy the text it finds in your photo and paste it here.</p>
+        <details class="help">
+          <summary>How to copy the text from a photo</summary>
+          <ol>
+            <li>Take a photo of the shelf, then open it in the <b>Photos</b> app.</li>
+            <li>Tap the <b>Live Text</b> button at the bottom right (it looks like lines of text inside a square). If you don't see it, press and hold any word on a spine.</li>
+            <li>Tap <b>Copy All</b>. If you only get <b>Select All</b>, tap that and then <b>Copy</b>.</li>
+            <li>Come back here, tap the box below and choose <b>Paste</b>, then tap <b>Find books in this text</b>.</li>
+          </ol>
+          <p class="note">Do one photo at a time: each paste adds to your list. On Android, use Google Lens in the Photos app: tap <b>Lens</b>, then <b>Text</b>, then <b>Select all</b> and <b>Copy</b>.</p>
+        </details>
+        <textarea id="pasteText" rows="4" placeholder="Paste the text from your shelf photo here"></textarea>
+        <button id="pasteGo" class="ghost" disabled>Find books in this text</button>
+        <span id="pasteMsg" class="note" aria-live="polite"></span>
+      </div>
       <p class="note">Your video never leaves your device. Only short pieces of recognised text are sent to Open Library to look books up.</p>
     </div>
   </section>
@@ -83,6 +100,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
