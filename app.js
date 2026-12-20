@@ -249,7 +249,24 @@ const STRIPS = 18, BANDS = 14;
 // letters read best at different sizes on different shelves, so every strip is read at two sizes
 const SIZES = [240, 160];
 // read one frame: overlapping one-spine-wide upright strips, then horizontal bands for books lying flat
+// PaddleOCR gives one piece of text per box; pieces on the same spine (or the same flat book) are grouped,
+// so "title" and "author" can also be looked up together
+function paddleLines(rs){
+  const parent = rs.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
+  const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0)) / Math.max(1, Math.min(a1-a0, b1-b0));
+  const gap = (a0, a1, b0, b1) => Math.max(0, Math.max(a0, b0) - Math.min(a1, b1));
+  for (let i=0; i<rs.length; i++) for (let j=i+1; j<rs.length; j++){
+    const a = rs[i], b = rs[j], A = a.box, B = b.box; if (a.vertical !== b.vertical) continue;
+    const same = a.vertical
+      ? overlap(A.x0, A.x1, B.x0, B.x1) > .5 && gap(A.y0, A.y1, B.y0, B.y1) < 3*Math.min(A.x1-A.x0, B.x1-B.x0)
+      : overlap(A.y0, A.y1, B.y0, B.y1) > .5 && gap(A.x0, A.x1, B.x0, B.x1) < 3*Math.min(A.y1-A.y0, B.y1-B.y0);
+    if (same) parent[find(j)] = find(i);
+  }
+  return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0}));
+}
+let engine = 'paddle';
 async function readFrame(cv, signal, onStep, sizes=SIZES){
+  if (engine === 'paddle') return paddleLines(await PaddleReader.read(cv, onStep, signal));
   const lines = [], total = sizes.length*(STRIPS+BANDS-2); let done = 0;
   // try each way of turning the strip; the upside-down and light-on-dark versions only if needed
   const readCut = async (make, ways, id) => {
@@ -299,8 +316,9 @@ function bagMatch(title, bag, authors=[]){
   const inside = (x,t) => t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
   // the whole title glued together, as some readers give it: "thewellofascension"
   const glued = all.join('');
-  if (glued.length >= 10 && B.some(x => x.length >= glued.length-1 && (x.includes(glued) || inside(x, glued)))) return true;
-  const has = t => bag.has(t) || (t.length >= 4 && bag.has(t.replace(/s$/,''))) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
+  if (glued.length >= 8 && B.some(x => x.length >= glued.length-1 && (x.includes(glued) || inside(x, glued)))) return true;
+  // (the author is already known to be on the shelf here, so a word with one letter missing is fine: "omns" for "omens")
+  const has = t => bag.has(t) || B.some(x => x.length >= 4 && t.length === x.length+1 && lev(x,t) <= 1) || (t.length >= 4 && bag.has(t.replace(/s$/,''))) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
   // a one-word title must be read as a word of its own, not found inside a longer one
   if (tw.length === 1) return bag.has(tw[0]) || B.some(x => near(x, tw[0]));
   const got = tw.filter(has);
@@ -599,8 +617,16 @@ $('scan').onclick = async () => {
       p => { st.textContent = `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
-    st.textContent = 'Loading the text reader (first time only, about 10 MB)…';
-    await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the text reader… ${Math.round(m.progress*100)}%`; });
+    st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
+    try {
+      await PaddleReader.load(p => { st.textContent = p < 1 ? `Downloading the spine reader (first time only)… ${Math.round(p*100)}%` : 'Starting the spine reader…'; setP(.1*p); });
+      engine = 'paddle';
+    } catch {
+      // older phones that can't run it fall back to the simpler reader
+      engine = 'tesseract';
+      st.textContent = 'Loading the backup text reader…';
+      await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the backup text reader… ${Math.round(m.progress*100)}%`; });
+    }
 
     const M = makeMatcher();
     for (let i=0;i<fr.length && !signal.aborted;i++){
@@ -616,7 +642,7 @@ $('scan').onclick = async () => {
     }
     if (signal.aborted) throw {code:'cancelled'};
     const {cands, authors} = await M.finish(t => st.textContent = t);
-    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. On iPhone, the "paste text from your photo" option reads spines far better. You can also type titles in below.');
+    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also paste the text your phone finds in the photo, or type titles in below.');
     spotted = authors;
     store.set('sf-spotted', spotted);
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
