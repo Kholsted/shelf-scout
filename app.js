@@ -685,12 +685,12 @@ $('stop').onclick = () => ctl?.abort();
 $('scan').onclick = async () => {
   ctl = new AbortController(); const signal = ctl.signal;
   $('scan').disabled = true; $('stop').hidden = false; $('status').hidden = false;
-  const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; prog.style.width = '0';
+  const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; shots.clear(); prog.style.width = '0';
   const setP = f => prog.style.width = Math.round(f*100) + '%';
   try {
     if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
     st.textContent = 'Pulling frames from your video…';
-    const fr = await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
+    const fr = await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
       p => { st.textContent = `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
@@ -782,8 +782,17 @@ $('clear').onclick = () => {
 };
 document.addEventListener('click', e => {
   const z = e.target.closest?.('[data-z]'); if (!z) return;
-  e.preventDefault(); $('zimg').src = results[+z.dataset.z].thumb; $('zoom').showModal();
+  e.preventDefault(); const r = results[+z.dataset.z]; openPhoto(shots.get(r.frame) || {thumb:r.thumb});
 });
+// open a photo or video frame in a window over the page; tap the picture to zoom in, drag to look around
+let zurl = ''; const shots = new Map();
+function openPhoto(f){
+  if (zurl) { URL.revokeObjectURL(zurl); zurl = ''; }
+  const full = f.file && /^image\//.test(f.file.type || '') ? (zurl = URL.createObjectURL(f.file)) : f.thumb;
+  const z = $('zoom'); z.classList.remove('big'); $('zimg').src = full || f.thumb;
+  if (!z.open) z.showModal();
+}
+$('zimg').onclick = () => { const z = $('zoom'); z.classList.toggle('big'); if (z.classList.contains('big')) { const w = $('zwrap'); w.scrollLeft = (w.scrollWidth - w.clientWidth)/2; w.scrollTop = (w.scrollHeight - w.clientHeight)/2; } };
 $('zclose').onclick = () => $('zoom').close();
 // a book from the "authors spotted" list: add it to the list and open its profile
 document.addEventListener('click', e => {

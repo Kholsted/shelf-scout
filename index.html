@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="15">
+<meta name="app-version" content="16">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 <header>
@@ -96,12 +96,12 @@
 <footer class="wrap note">Book data from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a>. Spine reading by <a href="https://github.com/PaddlePaddle/PaddleOCR" target="_blank" rel="noopener">PaddleOCR</a> models running in your browser.</footer>
 
 <dialog id="prof" aria-label="Book profile"><div class="ptop" id="ptop"></div><div class="pbody" id="pbody"></div></dialog>
-<dialog id="zoom"><button class="ghost" id="zclose">Close</button><img id="zimg" alt="Video frame"></dialog>
+<dialog id="zoom"><button class="ghost" id="zclose">Close</button><div id="zwrap"><img id="zimg" alt="Your photo"></div><p class="zhint">Tap the picture to zoom in or out</p></dialog>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
 <script src="vendor/ort.wasm.min.js?v=13"></script>
 <script src="paddle.js?v=13"></script>
-<script src="app.js?v=15"></script>
+<script src="app.js?v=16"></script>
 </body>
 </html>
