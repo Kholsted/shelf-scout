@@ -77,7 +77,7 @@ async function olSearch(params, limit=8){
 async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
 const coverUrl = (id, size='M') => id ? `https://covers.openlibrary.org/b/id/${id}-${size}.jpg` : '';
 
-const JUNK = /accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
+const JUNK = /new york times|bestseller|reviewed|nouvelles|staff pick|large print|book club|readers? guide|accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
 function goodSubjects(list){
   const out = new Set();
   for (const s of list||[]) for (const piece of String(s).toLowerCase().split(/,|--| - /)) {
@@ -94,6 +94,8 @@ function parseCsv(file){
     const rows = res.data.filter(r => r.Title);
     if (!rows.length || !('Exclusive Shelf' in rows[0])) { $('libStatus').innerHTML = '<span class="err">That doesn\'t look like a Goodreads export. Look for goodreads_library_export.csv.</span>'; return; }
     const fresh = rows.map(r => ({t:r.Title.trim(), a:(r.Author||'').trim(), r:+r['My Rating']||0, s:r['Exclusive Shelf']||'', sh:(r.Bookshelves||'').trim()}));
+    // keep the hearts you set here
+    for (const b of fresh){ const o = (library||[]).find(x => norm(x.t) === norm(b.t)); if (o && o.f !== undefined) b.f = o.f; }
     const extra = (library||[]).filter(o => !fresh.some(f => norm(f.t)===norm(o.t)));
     library = fresh.concat(extra); taste = null;
     addingLib = false; store.set('sf-lib', library); showLib(); ready();
@@ -109,7 +111,7 @@ function showLib(){
   const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
   const fav = {}; rated.filter(b => b.r>=4).forEach(b => fav[b.a] = (fav[b.a]||0)+b.r);
   const top = Object.entries(fav).sort((a,b) => b[1]-a[1]).slice(0,8).map(e => e[0]);
-  $('lib').innerHTML = `<div class="stats"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${want.length}</b><span>want to read</span></div></div>
+  $('lib').innerHTML = `<div class="stats"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${want.length}</b><span>want to read</span></div><div><b>${library.filter(isFav).length}</b><span>favourites</span></div></div>
     ${top.length ? `<div class="chips">${top.slice(0,5).map(a => `<span class="chip">${esc(a)}</span>`).join('')}</div>` : ''}
     ${read.length && !rated.length ? '<p class="note">No star ratings yet. The .csv export gives much better matches.</p>' : ''}
     <p class="note libact"><a href="#" id="addLib">${addingLib ? 'Done' : 'Add or update'}</a> · <a href="#" id="clearLib">Start over</a></p>`;
@@ -131,7 +133,21 @@ function findInLib(title, author){
 // ---------- taste ----------
 let subjCache = store.get('sf-subj') || {};
 let taste = null, tasteP = null;
-const weight = b => b.s==='read' ? (b.r>=5?2 : b.r===4?1 : b.r===3?0.2 : (b.r && b.r<=2) ? -1.5 : 0.5) : b.s==='to-read' ? 0.3 : 0;
+// favourites: a Goodreads shelf with "fav" in its name, or hearted here (b.f: true/false overrides the shelf)
+const isFav = b => b.f === true || (b.f !== false && /fav/i.test(b.sh || ''));
+// how much each book in your library says about your taste; favourites count double a 5-star read
+const weight = b => isFav(b) ? 4 : b.s==='read' ? (b.r>=5?2 : b.r===4?1 : b.r===3?0.2 : (b.r && b.r<=2) ? -1.5 : 0.5) : b.s==='to-read' ? 0.3 : 0;
+async function subjFor(b){
+  const k = bookKey(b.t,b.a);
+  if (!subjCache[k]) {
+    try {
+      const d = await olSearch(`title=${enc(cleanTitle(b.t))}${b.a ? `&author=${enc(last(b.a))}` : ''}`);
+      const doc = d.find(x => norm(x.title)===norm(b.t)) || d[0];
+      subjCache[k] = doc ? goodSubjects(doc.subjects).slice(0,25) : [];
+    } catch {}
+  }
+  return subjCache[k];
+}
 function learnTaste(onProg){
   if (taste) return Promise.resolve(taste);
   if (tasteP) return tasteP;
@@ -139,28 +155,18 @@ function learnTaste(onProg){
     const lib = library || [];
     const pick = lib.filter(b => weight(b)!==0).sort((a,b) => Math.abs(weight(b))-Math.abs(weight(a))).slice(0,70);
     let done = 0;
-    await Promise.all(pick.map(b => olq(async () => {
-      const k = bookKey(b.t,b.a);
-      if (!subjCache[k]) {
-        try {
-          const d = await olSearch(`title=${enc(cleanTitle(b.t))}${b.a ? `&author=${enc(last(b.a))}` : ''}`);
-          const doc = d.find(x => norm(x.title)===norm(b.t)) || d[0];
-          if (doc) subjCache[k] = goodSubjects(doc.subjects).slice(0,25);
-        } catch {}
-      }
-      onProg?.(++done, pick.length);
-    })));
+    await Promise.all(pick.map(b => olq(async () => { await subjFor(b); onProg?.(++done, pick.length); })));
     store.set('sf-subj', subjCache);
-    const A = {}, S = {}, Sx = {}; let n = 0;
+    const A = {}, S = {}, Sx = {}, Fx = {}; let n = 0;
     for (const b of lib){
       const w = weight(b); if (!w) continue;
       const l = last(b.a);
-      if (l && b.s === 'read') { A[l] = A[l] || {w:0, n:0, name:b.a, books:[]}; A[l].w += w; A[l].n++; A[l].books.push(b); }
+      if (l && (b.s === 'read' || isFav(b))) { A[l] = A[l] || {w:0, n:0, name:b.a, books:[], favs:[]}; A[l].w += w; A[l].n++; A[l].books.push(b); if (isFav(b)) A[l].favs.push(b.t); }
       const subs = subjCache[bookKey(b.t,b.a)];
-      if (subs?.length) { n++; for (const s of subs){ S[s] = (S[s]||0)+w; if (w>0 && b.s === 'read') (Sx[s] = Sx[s]||[]).push(b.t); } }
+      if (subs?.length) { n++; for (const s of subs){ S[s] = (S[s]||0)+w; if (w>0 && (b.s === 'read' || isFav(b))) (Sx[s] = Sx[s]||[]).push(b.t); if (isFav(b)) (Fx[s] = Fx[s]||[]).push(b.t); } }
     }
     for (const s in S) S[s] /= Math.max(1, n);
-    taste = {A, S, Sx};
+    taste = {A, S, Sx, Fx};
     tasteP = null;
     return taste;
   })();
@@ -172,7 +178,8 @@ function scoreBook(c){
   if (a) {
     raw += 40*Math.tanh(a.w/2);
     const best = a.books.filter(b => b.r).sort((x,y) => y.r-x.r)[0];
-    why.push(a.w>0 ? `You've read ${a.n} book${a.n>1?'s':''} by ${a.name}${best ? `, including ${cleanTitle(best.t)} (${best.r}★)` : ''}`
+    why.push(a.favs?.length ? `${a.name} wrote your favourite ${cleanTitle(a.favs[0])}`
+           : a.w>0 ? `You've read ${a.n} book${a.n>1?'s':''} by ${a.name}${best ? `, including ${cleanTitle(best.t)} (${best.r}★)` : ''}`
                    : `You haven't enjoyed ${a.name}'s other books`);
   }
   const hits = goodSubjects(c.subjects).map(s => [s, T.S[s]||0]).filter(h => h[1]).sort((x,y) => y[1]-x[1]);
@@ -180,8 +187,10 @@ function scoreBook(c){
   raw += 40*Math.tanh((pos+neg)*0.8);
   const good = hits.filter(h => h[1]>0).slice(0,3);
   if (good.length) {
+    const fav = [...new Set(good.flatMap(h => T.Fx?.[h[0]]||[]))].filter(t => norm(t) !== norm(c.title)).slice(0,2).map(cleanTitle);
     const ex = [...new Set(good.flatMap(h => T.Sx[h[0]]||[]))].filter(t => norm(t) !== norm(c.title)).slice(0,2).map(cleanTitle);
-    if (ex.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with ${ex.join(' and ')}`);
+    if (fav.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with your favourite${fav.length>1?'s':''} ${fav.join(' and ')}`);
+    else if (ex.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with ${ex.join(' and ')}`);
   }
   if (c.avg && c.rc >= 5) { raw += (c.avg-3.6)*12; if (c.avg>=4.1) why.push(`Readers rate it ${c.avg.toFixed(1)}★ on Open Library`); }
   if (c.lib?.s==='to-read') { raw += 30; why.unshift('On your want-to-read list'); }
@@ -1112,6 +1121,113 @@ function route(){
   else if ($('prof').open) $('prof').close();
 }
 addEventListener('hashchange', route);
+
+// ---------- my library page ----------
+const lv = {filter: null, q: '', sort: 'rating', more: false, finding: ''};
+const EXCL = {'read': 'Read', 'currently-reading': 'Reading now', 'to-read': 'Want to read'};
+function libShelves(b){ return [b.s, ...(b.sh || '').split(',').map(x => x.trim()).filter(Boolean)].filter((x, i, a) => x && a.indexOf(x) === i); }
+const shelfName = x => EXCL[x] || x.replace(/[-_]+/g, ' ');
+function libMatches(b){
+  const f = lv.filter, q = norm(lv.q);
+  if (q && !norm(b.t + ' ' + b.a).includes(q)) return false;
+  if (!f) return true;
+  if (f.type === 'fav') return isFav(b);
+  if (f.type === 'author') return b.a === f.value;
+  if (f.type === 'shelf') return libShelves(b).includes(f.value);
+  if (f.type === 'genre') return (subjCache[bookKey(b.t, b.a)] || []).map(g => g.replace(/-/g, ' ')).some(g => g === f.value || g === f.value + ' fiction');
+  if (f.type === 'stars') return b.s === 'read' && b.r === f.value;
+  return true;
+}
+function setView(v){
+  document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib';
+  if (v === 'lib') renderLibView();
+}
+document.querySelector('.views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+function renderLibView(){
+  const el = $('libview'); if (el.hidden) return;
+  if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h2>My library</h2><p class="hint">Add your Goodreads export on the Scan shelves page first, and your reading will show up here.</p><button data-go="scan">Add my Goodreads export</button></div>`; return; }
+  const read = library.filter(b => b.s === 'read'), rated = read.filter(b => b.r), favs = library.filter(isFav);
+  const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
+  const dist = [5,4,3,2,1].map(n => [n, rated.filter(b => b.r === n).length]), dmax = Math.max(1, ...dist.map(d => d[1]));
+  // authors you've read most, with your average rating of them
+  const au = {}; for (const b of read){ if (!b.a) continue; const o = au[b.a] = au[b.a] || {n:0, r:0, k:0, fav:0}; o.n++; if (b.r) { o.r += b.r; o.k++; } if (isFav(b)) o.fav++; }
+  const authors = Object.entries(au).sort((x,y) => (y[1].fav - x[1].fav) || (y[1].n - x[1].n) || ((y[1].k ? y[1].r/y[1].k : 0) - (x[1].k ? x[1].r/x[1].k : 0))).slice(0, 10);
+  // genres, from Open Library's subjects for the books you've read
+  const known = read.filter(b => subjCache[bookKey(b.t, b.a)]), G = {};
+  for (const b of known) for (const g of new Set(subjCache[bookKey(b.t, b.a)].map(x => x.replace(/-/g, ' ')))) G[g] = (G[g] || 0) + 1;
+  // "fantasy fiction" and "fantasy" are one genre
+  for (const g of Object.keys(G)) { const base = g.replace(/ fiction$/, ''); if (base !== g && base !== 'science' && G[base] != null) { G[base] = Math.max(G[base], G[g]); delete G[g]; } }
+  const genres = Object.entries(G).filter(([g, n]) => n >= 2 || known.length < 10).sort((a,b) => b[1]-a[1]).slice(0, 12);
+  const missing = read.filter(b => !subjCache[bookKey(b.t, b.a)]).length;
+  const shelves = {}; for (const b of library) for (const x of libShelves(b)) shelves[x] = (shelves[x] || 0) + 1;
+  const shelfList = Object.entries(shelves).sort((a,b) => (EXCL[b[0]] ? 1 : 0) - (EXCL[a[0]] ? 1 : 0) || b[1]-a[1]);
+  const chip = (type, value, label, n) => `<button class="tab${lv.filter?.type === type && lv.filter?.value === value ? ' on' : ''}" data-f="${type}" data-v="${esc(value)}">${esc(label)}${n != null ? `<span class="cnt">${n}</span>` : ''}</button>`;
+  const heart = b => `<button class="heart${isFav(b) ? ' on' : ''}" data-fav="${library.indexOf(b)}" aria-label="${isFav(b) ? 'Remove from favourites' : 'Add to favourites'}" aria-pressed="${isFav(b)}">${isFav(b) ? '♥' : '♡'}</button>`;
+  const row = b => `<div class="lrow">${heart(b)}<div><b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div><div class="lr">${b.r ? `<span class="stars">${stars(b.r)}</span>` : `<span class="note" style="margin:0">${esc(shelfName(b.s))}</span>`}</div></div>`;
+  const sorters = {rating: (a,b) => (isFav(b)-isFav(a)) || (b.r-a.r) || a.t.localeCompare(b.t), title: (a,b) => cleanTitle(a.t).localeCompare(cleanTitle(b.t)), author: (a,b) => last(a.a).localeCompare(last(b.a))};
+  const list = library.filter(libMatches).sort(sorters[lv.sort]), shown = lv.more ? list : list.slice(0, 40);
+  const fl = lv.filter ? `<div class="active">Showing: <b>${esc(lv.filter.label)}</b> <button class="ghost" data-clear>× Clear</button></div>` : '';
+  el.innerHTML = `
+  <div class="panel lvtop">
+    <h2>My library</h2>
+    <div class="stats big"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${favs.length}</b><span>favourites</span></div><div><b>${library.filter(b => b.s === 'to-read').length}</b><span>want to read</span></div><div><b>${library.filter(b => b.s === 'currently-reading').length}</b><span>reading now</span></div></div>
+    <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}★</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
+  </div>
+  <div class="lvgrid">
+    <div class="panel"><h3>♥ Favourites</h3>
+      <p class="hint">Favourites count double a 5★ book in your match %. ${favs.length ? 'Tap ♥ to change them.' : 'Tap ♡ next to any book below to add one. A Goodreads shelf named “favorites” is picked up automatically.'}</p>
+      ${favs.length ? favs.slice(0, 12).map(row).join('') + (favs.length > 12 ? `<button class="ghost small" data-f="fav" data-v="1">See all ${favs.length}</button>` : '') : ''}
+    </div>
+    <div class="panel"><h3>Genres</h3>
+      ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="hint">No genres yet.</p>'}
+      ${missing ? `<p class="note">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a> (looks each up on Open Library).`}</p>` : ''}
+    </div>
+    <div class="panel"><h3>Authors</h3>
+      ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">♥</span>' : ''}</b><span>${o.n} read${o.k ? ` · ${(o.r/o.k).toFixed(1)}★` : ''}</span></button>`).join('')}
+    </div>
+    <div class="panel"><h3>Shelves</h3>
+      <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
+    </div>
+  </div>
+  <div class="panel" id="lvbooks"><h3>Books</h3>
+    <div class="lvtools"><input type="text" id="lvq" placeholder="Search your books" value="${esc(lv.q)}" aria-label="Search your books">
+      <select id="lvsort" aria-label="Sort"><option value="rating"${lv.sort==='rating'?' selected':''}>Favourites &amp; rating</option><option value="title"${lv.sort==='title'?' selected':''}>Title</option><option value="author"${lv.sort==='author'?' selected':''}>Author</option></select></div>
+    ${fl}
+    <p class="note">${list.length} book${list.length === 1 ? '' : 's'}</p>
+    <div id="lvlist">${shown.map(row).join('')}</div>
+    ${list.length > shown.length ? `<button class="ghost" data-more>Show all ${list.length}</button>` : ''}
+  </div>`;
+}
+$('libview').addEventListener('click', async e => {
+  const t = e.target.closest('button, a'); if (!t) return;
+  if (t.dataset.go) { setView(t.dataset.go); return; }
+  if (t.dataset.fav != null) {
+    const b = library[+t.dataset.fav]; b.f = !isFav(b); store.set('sf-lib', library);
+    taste = null; renderLibView(); showLib();
+    learnTaste().then(() => { results.forEach(scoreBook); results.sort((a,b) => b.score-a.score); store.set('sf-results', results); render(); }).catch(() => {});
+    return;
+  }
+  if (t.dataset.f) {
+    const type = t.dataset.f, v = type === 'stars' ? +t.dataset.v : t.dataset.v;
+    const label = type === 'fav' ? 'Favourites' : type === 'stars' ? `${v}★ books` : type === 'shelf' ? shelfName(v) : v;
+    lv.filter = lv.filter?.type === type && lv.filter?.value === v ? null : {type, value: v, label}; lv.more = false;
+    renderLibView(); if (lv.filter) $('lvbooks').scrollIntoView({behavior: 'smooth', block: 'start'}); return;
+  }
+  if (t.hasAttribute('data-clear')) { lv.filter = null; renderLibView(); return; }
+  if (t.hasAttribute('data-more')) { lv.more = true; renderLibView(); return; }
+  if (t.hasAttribute('data-find')) {
+    e.preventDefault();
+    const todo = library.filter(b => b.s === 'read' && !subjCache[bookKey(b.t, b.a)]).slice(0, 200); let done = 0;
+    const tick = () => { lv.finding = `Finding genres… ${done} of ${todo.length}`; renderLibView(); };
+    tick();
+    await Promise.all(todo.map(b => olq(async () => { await subjFor(b); done++; if (done % 5 === 0) tick(); })));
+    store.set('sf-subj', subjCache); lv.finding = ''; taste = null; learnTaste().catch(() => {}); renderLibView();
+  }
+});
+$('libview').addEventListener('input', e => { if (e.target.id !== 'lvq') return; lv.q = e.target.value; lv.more = false;
+  const pos = e.target.selectionStart; renderLibView(); const q = $('lvq'); q.focus(); q.setSelectionRange(pos, pos); });
+$('libview').addEventListener('change', e => { if (e.target.id === 'lvsort') { lv.sort = e.target.value; renderLibView(); } });
 
 showLib(); render(); ready(); route();
 
