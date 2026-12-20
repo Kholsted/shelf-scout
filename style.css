@@ -112,4 +112,6 @@ dialog::backdrop{background:#000c}
 footer{padding:0 20px 40px}
 .update{position:sticky;top:0;z-index:5;display:flex;gap:12px;align-items:center;justify-content:center;flex-wrap:wrap;padding:10px 16px;background:var(--acc);color:#04201d;font-weight:600}
 .update button{background:#04201d;color:#fff}
+.update.done{background:light-dark(#e3f6f3,#0f2b28);color:var(--ink)}
+.update.done button{background:var(--acc);color:#04201d}
 .stars{color:#e9a23b;letter-spacing:1px}

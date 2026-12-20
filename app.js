@@ -693,11 +693,27 @@ async function checkUpdate(){
     const live = html.match(/name="app-version" content="(\d+)"/)?.[1];
     if (mine && live && +live > +mine) {
       $('update').hidden = false;
-      $('updateBtn').onclick = () => location.replace(location.pathname + '?v=' + live + location.hash);
+      $('updateBtn').onclick = () => {
+        $('updateBtn').textContent = 'Updating…'; $('updateBtn').disabled = true;
+        try { sessionStorage.setItem('sf-updated', live); } catch {}
+        location.replace(location.pathname + '?v=' + live + location.hash);
+      };
     }
   } catch {}
 }
 checkUpdate();
+// after an update, say so: the page can look the same, so the button would seem to do nothing
+try {
+  const was = sessionStorage.getItem('sf-updated');
+  if (was) {
+    sessionStorage.removeItem('sf-updated');
+    const v = document.querySelector('meta[name=app-version]')?.content;
+    $('update').hidden = false; $('update').classList.add('done');
+    $('update').querySelector('span').textContent = +v >= +was ? `Updated to the newest version (${v}).` : 'Your phone is still showing a saved copy. Try again in a few minutes.';
+    $('updateBtn').textContent = 'OK'; $('updateBtn').onclick = () => $('update').hidden = true;
+    setTimeout(() => $('update').hidden = true, 6000);
+  }
+} catch {}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 if (library?.length) learnTaste().catch(() => {});
 })();
