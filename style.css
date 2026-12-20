@@ -134,3 +134,10 @@ footer{padding:0 20px 40px}
 .auth .picks{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 .auth .picks button{font-size:.92em;padding:6px 12px;text-align:left}
 #pasteMsg{display:block;margin-top:8px}
+.tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:18px 0 6px;padding-bottom:2px}
+.tabs::-webkit-scrollbar{display:none}
+.chip{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;padding:7px 11px;font-size:14px!important;border-radius:99px;border:1px solid var(--line);background:transparent;color:var(--ink);font:600 15px Inter,sans-serif;cursor:pointer}
+.chip .cnt{min-width:24px;padding:1px 7px;border-radius:99px;background:var(--line);color:var(--ink);font-size:13px;text-align:center}
+.chip.on{background:var(--acc);border-color:var(--acc);color:#04201d}
+.chip.on .cnt{background:#04201d;color:#fff}
+.empty{padding:20px 0}

@@ -679,7 +679,7 @@ async function readShots(imgs){
 function ready(){ $('scan').disabled = !media.length; }
 let results = store.get('sf-results') || [];
 let spotted = store.get('sf-spotted') || [];
-let showAuthors = false;   // the authors list stays tucked away until asked for
+let tab = 'new';   // which group of results is showing: new, want, read or authors
 let ctl = null;
 $('stop').onclick = () => ctl?.abort();
 $('scan').onclick = async () => {
@@ -722,7 +722,7 @@ $('scan').onclick = async () => {
     if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also paste the text your phone finds in the photo, or type titles in below.');
     spotted = authors;
     store.set('sf-spotted', spotted);
-    results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
+    results = cands.map(scoreBook).sort((a,b) => b.score-a.score); tab = 'new';
     store.set('sf-results', results);
     setP(1);
     const nRead = results.filter(isRead).length;
@@ -762,17 +762,25 @@ function render(){
     </article>`;
   };
   const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' · want to read' : ''}</button>`;
-  const authors = !spotted.length ? '' : !showAuthors
-    ? `<section class="authors"><button class="ghost" id="authToggle">Show authors spotted on these shelves (${spotted.length})</button></section>`
-    : `<section class="authors"><button class="ghost" id="authToggle">Hide authors spotted on these shelves</button><h3 style="margin-top:18px">Authors spotted on these shelves</h3>
+  const authors = `<section class="authors">
     <p class="note">Bookstores shelve by author, so check the spines near these names. These are their books you haven't read that best fit your taste. Tap one to add it to your list and see its profile.</p>
     ${spotted.map((a, ai) => `<div class="auth"><b class="n">${esc(a.name)}</b>
       <div class="note">${[a.found ? `${a.found} of their books found above` : 'Name spotted, but no titles could be read', a.read ? `you've read ${a.read}${a.avg ? `, rated ${a.avg.toFixed(1)}★ on average` : ''}` : 'you haven\'t read them yet'].join(' · ')}</div>
       ${a.picks.length ? `<div class="picks">${a.picks.map((p, pi) => pickBtn(p, ai, pi)).join('')}</div>` : ''}</div>`).join('')}</section>`;
-  $('list').innerHTML = v.map(row).join('') +
-    (read.length ? `<section class="readlist"><h3>Also on this shelf: ${read.length} book${read.length>1?'s':''} you've read</h3>${read.map(row).join('')}</section>` : '') + authors;
-  $('authToggle')?.addEventListener('click', () => { showAuthors = !showAuthors; render(); if (showAuthors) $('authToggle').scrollIntoView({behavior:'smooth', block:'start'}); });
+  const want = v.filter(r => r.lib?.s === 'to-read');
+  const tabs = [['new', 'New to you', v.length], ['want', 'Want to read', want.length], ['read', 'Read', read.length], ['authors', 'Authors', spotted.length]]
+    .filter(([k, , n]) => n || k === 'new');
+  if (!tabs.some(([k, , n]) => k === tab && (n || k === 'new'))) tab = 'new';
+  if (tab === 'new' && !v.length) tab = (tabs.find(([, , n]) => n) || ['new'])[0];
+  $('tabs').innerHTML = tabs.map(([k, label, n]) => `<button type="button" role="tab" aria-selected="${k === tab}" class="chip${k === tab ? ' on' : ''}" data-tab="${k}">${label}<span class="cnt">${n}</span></button>`).join('');
+  const empty = msg => `<p class="note empty">${msg}</p>`;
+  $('list').innerHTML =
+    tab === 'want' ? want.map(row).join('') :
+    tab === 'read' ? `<p class="note">Books on these shelves that you've already read, with your rating.</p>` + read.map(row).join('') :
+    tab === 'authors' ? authors :
+    (v.length ? v.map(row).join('') : empty('Nothing new to you was recognised on these shelves. Check the other tabs, or type in a title above.'));
 }
+$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; render(); });
 $('clear').onclick = () => {
   results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); $('pasteMsg').textContent = '';
   media = []; $('vid').value = ''; $('vidName').textContent = 'or drop them here';
