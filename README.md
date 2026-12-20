@@ -1,5 +1,7 @@
 # Shelf Scout (free edition)
 
+**Live app:** https://kholsted.github.io/shelf-scout/
+
 Film the shelves at a used bookstore and find the books you'll probably like, ranked against your Goodreads ratings.
 It costs nothing to run and uses no AI:
 
