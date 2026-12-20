@@ -5,17 +5,21 @@
 Film the shelves at a used bookstore and find the books you'll probably like, ranked against your Goodreads ratings.
 It costs nothing to run and uses no AI:
 
-- **Spine reading:** Tesseract.js, which runs inside your browser. Your video never leaves your device.
-- **Book details, covers and subjects:** Open Library (openlibrary.org), free and needs no account.
-- **Matching:** your Goodreads star ratings, by the authors and subjects of books you loved or disliked.
+- **Spine reading:** PaddleOCR models run in your browser with ONNX Runtime Web (Tesseract.js as a backup on phones that can't run them). Your photos never leave your device.
+- **Word check:** an English word list from wordfreq, used to split run-together words ("THEFINISHER") before searching.
+- **Book searches:** Google Books first when it will answer without a key, otherwise Open Library (openlibrary.org). Book details, covers and subjects come from Open Library. Neither needs an account.
+- **Matching:** your Goodreads star ratings and favourites, by the authors and subjects of books you loved or disliked.
+
+Licences for the bundled files are in `models/` and `vendor/` (PaddleOCR: Apache-2.0, ONNX Runtime: MIT, wordfreq data: CC BY-SA 4.0).
 
 ## Files
 
 - `index.html`: the page
 - `style.css`: the look
 - `app.js`: everything the app does
+- `paddle.js`, `models/`, `vendor/`: the spine reader and the word list
 
-These three files are the whole app. It needs no server code and no build step, so any free static hosting works.
+These are the whole app. It needs no server code and no build step, so any free static hosting works.
 
 ## Host it free on GitHub Pages (recommended)
 

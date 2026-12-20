@@ -1,0 +1,7 @@
+words_en.txt is the 60,000 most common English words (letters only), in order of frequency,
+taken from wordfreq by Robyn Speer: https://github.com/rspeer/wordfreq
+
+wordfreq's code is licensed under the Apache License 2.0. Its word frequency data is licensed
+under the Creative Commons Attribution-ShareAlike 4.0 license (CC BY-SA 4.0):
+https://creativecommons.org/licenses/by-sa/4.0/
+This list is a shortened, reformatted extract of that data and is shared under the same license.

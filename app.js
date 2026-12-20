@@ -455,11 +455,48 @@ async function readFrame(cv, signal, onStep, sizes=SIZES){
   return lines;
 }
 // every word seen in a frame, plus pairs glued together ("hol low" -> "hollow")
+// ---------- run-together words ----------
+// The reader sometimes misses the space between words ("THEFINISHER"). Before searching, a word that isn't English
+// is split into English words if it can be, most common words first. Names (BALDACCI) can't be, and are left alone.
+let DICT = null;
+async function loadDict(){
+  if (DICT) return;
+  const r = await fetch('models/words_en.txt');
+  if (!r.ok) throw new Error('word list ' + r.status);
+  const m = new Map(); (await r.text()).split('\n').forEach((w, i) => { if (w) m.set(w, i); });
+  DICT = m;
+}
+const GLUE = new Set('the a an of and in on to for my your his her our their at by from with into this that'.split(' '));
+const TWO = new Set('up me we go no so be do he it is us am as or if my'.split(' '));
+const splitMemo = new Map();
+// "thefinisher" -> ["the", "finisher"]; null when it's a word already, or can't be split into real ones
+function splitWord(w){
+  if (!DICT || w.length < 6 || !/^[a-z]+$/.test(w) || DICT.has(w)) return null;
+  if (splitMemo.has(w)) return splitMemo.get(w);
+  // the cheapest way to cut it up, where common words cost less and short ones (except "a") aren't allowed alone
+  // (the list holds plenty of scraps and names, "cci", "ahl", "kata": short pieces must be common words)
+  const ok = x => { const r = DICT.get(x); if (r === undefined) return false; if (GLUE.has(x) || TWO.has(x)) return true;
+    return x.length >= 3 && r < (x.length === 3 ? 5000 : x.length === 4 ? 15000 : 40000); };
+  const cost = x => ok(x) ? Math.log(DICT.get(x) + 50) + 2 : Infinity;
+  const best = [0], from = [0];
+  for (let i = 1; i <= w.length; i++){ best[i] = Infinity;
+    for (let j = Math.max(0, i-18); j < i; j++){ const c = best[j] + cost(w.slice(j, i)); if (c < best[i]) { best[i] = c; from[i] = j; } } }
+  let parts = null;
+  if (best[w.length] < Infinity){ parts = []; for (let i = w.length; i > 0; i = from[i]) parts.unshift(w.slice(from[i], i)); }
+  if (parts && (parts.length < 2 || parts.length > 6)) parts = null;
+  splitMemo.set(w, parts);
+  return parts;
+}
+// sure enough to search the split version (other splits, like "mist born" for Mistborn, are left alone): it starts with "the", "of", "a"… ("thefinisher", "ofmiceandmen")
+// (and every other piece is a real 4+ letter word: "awavelet" is "a wavelet", not "a wave let", which a 3-letter piece gives away)
+const sureSplit = parts => !!parts && (GLUE.has(parts[0]) || parts.some((p, i) => i && GLUE.has(p) && p.length >= 2 && p !== 'a'))
+  && parts.every(p => GLUE.has(p) || p.length >= 4) && !GLUE.has(parts[parts.length-1]);   // ("mallat" is not "mall at")
+const unglue = (q, sureOnly) => q.split(' ').flatMap(x => { const p = splitWord(x); return p && (!sureOnly || sureSplit(p)) ? p : [x]; }).join(' ');
 function wordBag(lines){
   const bag = new Set();
   for (const l of lines){ if (l.conf < 35) continue;
     const w = words(l.text).map(x => /[a-z]/.test(x) || x.length <= 2 ? x.replace(/0/g,'o').replace(/5/g,'s').replace(/1/g,'l') : x);
-    w.forEach((x,i) => { bag.add(x); if (w[i+1]) bag.add(x + w[i+1]); }); }
+    w.forEach((x,i) => { bag.add(x); if (w[i+1]) bag.add(x + w[i+1]); splitWord(x)?.forEach(p => bag.add(p)); }); }
   return bag;
 }
 // with the author known to be on the shelf: are the title's words among these words (one spine's)?
@@ -568,11 +605,13 @@ async function identify(query){
   }
   // a name read as one word ("ANIAAHLBORN SEED"): search the rest, then see if a book's author is the glued word
   if (!best){
-    const glued = lineW.filter(x => x.length >= 9), rest = lineW.filter(x => x.length < 9);
+    // (a long real word, "processing", isn't a glued name)
+    const isGlued = x => x.length >= 9 && !(DICT && DICT.has(x));
+    const glued = lineW.filter(isGlued), rest = lineW.filter(x => !isGlued(x));
     if (glued.length && rest.join('').length >= 4){
       const more = await olq(() => olSearch(`q=${enc(rest.join(' '))}`, 30)).catch(() => []);
       for (const d of more){
-        const exp = lineW.flatMap(x => { if (x.length < 9) return [x];
+        const exp = lineW.flatMap(x => { if (!isGlued(x)) return [x];
           const a = d.authors.find(a => { const j = words(a).join(''); return j.length >= 6 && (x.includes(j) || (j.includes(x))); });
           return a ? words(a) : [x]; });
         if (exp.length === lineW.length) continue;
@@ -581,7 +620,8 @@ async function identify(query){
     }
   }
   // the author is on the spine but none of their titles is: maybe it's filed under its original, foreign title
-  if (!best && docs.some(d => !d.gb && authorIn(d, lineW))){
+  const foreign = t => /[^\x00-\x7f]/.test(t) || words(t).some(w => FOREIGN.has(w));
+  if (!best && docs.some(d => !d.gb && authorIn(d, lineW) && foreign(d.title))){
     const eng = await olq(() => englishTitles(query)).catch(() => ({}));
     for (const d of docs) if (eng[d.key]) { const e = {...d, title: eng[d.key]}; const s = matchScore(e, lineW); if (s > bs) { bs = s; best = e; } }
   }
@@ -622,10 +662,11 @@ function makeMatcher(){
       // where each spine sits in the photo (0..1), to point it out later
       f.gbox = strips.map(g => { const bs = g.map(l => l.box).filter(Boolean); return bs.length ? {x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))} : null; });
       f.gtext = strips.map(g => g.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim());
-      f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(l.text)));   // each spine's words, without glued pairs
+      f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(unglue(words(l.text).join(' '), true))));   // each spine's words, without glued pairs
       // each spine's text as a whole first; its lines one by one only if that finds nothing (see finish)
       strips.forEach((g, gi) => {
-        const qs = g.map(l => lineQuery(l.text, l.conf)).filter(Boolean);
+        // run-together words split before searching when it's plain ("thefinisher"), otherwise kept to try later
+        const qs = g.map(l => lineQuery(l.text, l.conf)).filter(Boolean).map(q => unglue(q, true));
         const whole = qs.length > 1 ? [...new Set(qs.join(' ').split(' '))].slice(0,10).join(' ') : qs[0] || '';
         if (whole) ask(whole, f, gi);
         f.gq = f.gq || []; f.gq[gi] = whole;
@@ -942,6 +983,7 @@ $('scan').onclick = async () => {
   const setP = f => prog.style.width = Math.round(f*100) + '%';
   try {
     if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
+    const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
     st.textContent = 'Pulling frames from your video…';
     const fr = await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
       p => { st.textContent = `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
@@ -958,6 +1000,7 @@ $('scan').onclick = async () => {
       await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the backup text reader… ${Math.round(m.progress*100)}%`; });
     }
 
+    await dictP;
     const M = makeMatcher();
     for (let i=0;i<fr.length && !signal.aborted;i++){
       const f = fr[i];
@@ -1155,6 +1198,7 @@ $('pasteGo').onclick = async () => {
     // each line alone, and each line with its neighbours, since a spine's title and author often come out as separate lines
     const ls = [];
     raw.forEach((t, i) => { ls.push({text:t, conf:95, strip:i>>1, deg:0}); ls.push({text:t, conf:95, strip:1000+((i+1)>>1), deg:0}); });
+    await loadDict().catch(() => {});
     const M = makeMatcher();
     M.add({label:'pasted text', thumb:'', authors:new Set()}, ls);
     const {cands, authors} = await M.finish(t => msg.textContent = t);
