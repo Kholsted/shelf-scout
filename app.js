@@ -16,6 +16,8 @@ $('spines').innerHTML = Array.from({length:34}, (_,i) =>
   `<i style="height:${30+((i*37)%26)}px;background:${cols[(i*5)%cols.length]};opacity:${.55+((i*13)%5)/10}"></i>`).join('');
 
 // ---------- text helpers ----------
+// printed on spines but never part of a title: ignored when checking how much of a spine a title explains
+const NOISE = new Set('edition second third fourth fifth sixth revised updated expanded covers volume vol book books novel bestseller international new york times press publishing publishers penguin vintage classics random house harper paperback library'.split(' '));
 const STOP = new Set('the a an of and in on to for with by at from is or as'.split(' '));
 const words = t => String(t||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'')
   .replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim().split(' ').filter(Boolean);
@@ -253,15 +255,35 @@ const SIZES = [240, 160];
 // so "title" and "author" can also be looked up together
 function paddleLines(rs){
   const parent = rs.map((_, i) => i), find = i => parent[i] === i ? i : (parent[i] = find(parent[i]));
-  const overlap = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0)) / Math.max(1, Math.min(a1-a0, b1-b0));
+  const join = (i, j) => { parent[find(j)] = find(i); };
+  const over = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0)) / Math.max(1, Math.min(a1-a0, b1-b0));
   const gap = (a0, a1, b0, b1) => Math.max(0, Math.max(a0, b0) - Math.min(a1, b1));
+  const th = r => r.vertical ? r.box.x1 - r.box.x0 : r.box.y1 - r.box.y0;   // the height of the letters
   for (let i=0; i<rs.length; i++) for (let j=i+1; j<rs.length; j++){
     const a = rs[i], b = rs[j], A = a.box, B = b.box; if (a.vertical !== b.vertical) continue;
+    const t = Math.min(th(a), th(b));
     const same = a.vertical
-      ? overlap(A.x0, A.x1, B.x0, B.x1) > .5 && gap(A.y0, A.y1, B.y0, B.y1) < 3*Math.min(A.x1-A.x0, B.x1-B.x0)
-      : overlap(A.y0, A.y1, B.y0, B.y1) > .5 && gap(A.x0, A.x1, B.x0, B.x1) < 3*Math.min(A.y1-A.y0, B.y1-B.y0);
-    if (same) parent[find(j)] = find(i);
+      // one spine: lined up along it, or side-by-side lines of the same title
+      ? over(A.x0, A.x1, B.x0, B.x1) > .5 || (gap(A.x0, A.x1, B.x0, B.x1) < .6*t && over(A.y0, A.y1, B.y0, B.y1) > .3)
+      // one flat book or label: the same line, or lines stacked tightly ("WHITE / TEETH / ZADIE / SMITH")
+      : (over(A.y0, A.y1, B.y0, B.y1) > .5 && gap(A.x0, A.x1, B.x0, B.x1) < 1.5*t) || (over(A.x0, A.x1, B.x0, B.x1) > .5 && gap(A.y0, A.y1, B.y0, B.y1) < .8*t);
+    if (same) join(i, j);
   }
+  // short level labels on an upright spine ("Lathi", "Second Edition") belong to that spine
+  const spans = {};
+  rs.forEach((r, i) => { if (!r.vertical) return; const k = find(i), s = spans[k] || (spans[k] = {x0: 1e9, x1: -1e9});
+    s.x0 = Math.min(s.x0, r.box.x0); s.x1 = Math.max(s.x1, r.box.x1); });
+  rs.forEach((r, i) => {
+    if (r.vertical) return;
+    const cx = (r.box.x0 + r.box.x1)/2, w = r.box.x1 - r.box.x0;
+    let best = null, bd = 1e9;
+    for (const [k, s] of Object.entries(spans)){
+      if (w > 2.5*(s.x1 - s.x0) + 20) continue;                 // much wider than the spine: not on it
+      const pad = Math.max(10, (s.x1 - s.x0)*.6), d = Math.abs(cx - (s.x0 + s.x1)/2);
+      if (cx > s.x0 - pad && cx < s.x1 + pad && d < bd) { bd = d; best = +k; }
+    }
+    if (best !== null) join(best, i);
+  });
   return rs.map((r, i) => ({text: r.text, conf: r.conf, strip: find(i), deg: r.vertical ? -90 : 0}));
 }
 let engine = 'paddle';
@@ -304,27 +326,28 @@ function wordBag(lines){
     w.forEach((x,i) => { bag.add(x); if (w[i+1]) bag.add(x + w[i+1]); }); }
   return bag;
 }
-// with the author known to be on the shelf, accept a title whose words all appear somewhere in the frame
+// with the author known to be on the shelf: are the title's words among these words (one spine's)?
+// 2 = every word, 1 = all but one, 0 = no
 function bagMatch(title, bag, authors=[]){
   const aw = new Set(authors.flatMap(words)), all = words(cleanTitle(title));
   // a "title" that is just the author's name ("George Orwell", "The Worlds of Robert A. Heinlein") proves nothing
   const tw = all.filter(x => !STOP.has(x) && !aw.has(x));
-  if (!tw.length || tw.join('').length < 6) return false;
-  if (tw.length === 1 && tw[0].length < 6) return false;
+  if (!tw.length || tw.join('').length < 6) return 0;
+  if (tw.length === 1 && tw[0].length < 6) return 0;
   const B = [...bag];
   // also look inside glued-together words: "seemollow" holds "hollow" with one letter misread
-  const inside = (x,t) => t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
+  const inside = (x,t) => (t.length === 4 && x.length > 4 && x.includes(t)) || t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
   // the whole title glued together, as some readers give it: "thewellofascension"
   const glued = all.join('');
-  if (glued.length >= 8 && B.some(x => x.length >= glued.length-1 && (x.includes(glued) || inside(x, glued)))) return true;
+  if (glued.length >= 8 && B.some(x => x.length >= glued.length-1 && (x.includes(glued) || inside(x, glued)))) return 2;
   // (the author is already known to be on the shelf here, so a word with one letter missing is fine: "omns" for "omens")
   const has = t => bag.has(t) || B.some(x => x.length >= 4 && t.length === x.length+1 && lev(x,t) <= 1) || (t.length >= 4 && bag.has(t.replace(/s$/,''))) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
   // a one-word title must be read as a word of its own, not found inside a longer one
-  if (tw.length === 1) return bag.has(tw[0]) || B.some(x => near(x, tw[0]));
+  if (tw.length === 1) return bag.has(tw[0]) || B.some(x => near(x, tw[0])) ? 2 : 0;
   const got = tw.filter(has);
-  if (got.length === tw.length) return true;
+  if (got.length === tw.length) return 2;
   // one unreadable word is fine on a longer title, if the words that were read are substantial
-  return tw.length >= 3 && got.length === tw.length-1 && got.join('').length >= 8;
+  return tw.length >= 3 && got.length === tw.length-1 && got.join('').length >= 8 ? 1 : 0;
 }
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
 function lineQuery(text, conf, minConf=45){
@@ -351,10 +374,11 @@ function matchScore(doc, lineW){
   if (doc.authors.some(a => { const aw = words(a); return aw.length && tw.every(t => aw.includes(t)); })) return 0;
   // most of the line should be explained by this title and author, not left over as other words
   const aw = doc.authors.flatMap(words).filter(x => x.length >= 3);
-  const content = lineW.filter(x => !STOP.has(x));
-  const covered = content.filter(x => tw.some(t => near(x,t)) || aw.some(a => near(x,a))).length;
+  const fw = [...new Set(words(doc.title).filter(x => !STOP.has(x)))];   // the full title, subtitle included
+  const content = lineW.filter(x => !STOP.has(x) && !NOISE.has(x));
+  const covered = content.filter(x => fw.some(t => near(x,t)) || aw.some(a => near(x,a))).length;
   // a one-word title needs the rest of the line to be its author: "Writing as Richard Bachman" is not "On Writing"
-  if (covered < content.length*(tw.length === 1 ? .75 : .5)) return 0;
+  if (covered < content.length*(fw.length === 1 ? .75 : .5)) return 0;
   return got.length/tw.length + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
 }
 async function identify(query){
@@ -385,20 +409,29 @@ async function identify(query){
 // collects the lines read from each photo (or pasted), looks them up, and works out which books and authors are there
 function makeMatcher(){
   const found = new Map(), lookups = [], seenQ = new Set(), fr = []; let asked = 0;
-  const keep = (doc, strength, f) => { const old = found.get(doc.key); if (!old || old.strength < strength) found.set(doc.key, {doc, strength, frame:f.label, thumb:f.thumb, frameRef:f}); };
-  const ask = (q, f) => {
-    if (!q || seenQ.has(q)) return; seenQ.add(q); asked++;
-    lookups.push(identify(q).then(m => { m.authors.forEach(a => f.authors.add(a)); if (m.doc) { keep(m.doc, m.strength, f); if (m.au) f.authors.add(m.doc.authors[0]); } }).catch(() => {}));
+  // gi: which spine (word group) of the photo the book was read from, or -1
+  const keep = (doc, strength, f, gi=-1) => { const old = found.get(doc.key); if (!old || old.strength < strength) found.set(doc.key, {doc, strength, frame:f.label, thumb:f.thumb, frameRef:f, gi}); };
+  const ask = (q, f, gi) => {
+    if (!q) return; const k = q + '#' + fr.indexOf(f) + '/' + gi; if (seenQ.has(k)) return; seenQ.add(k); asked++;
+    lookups.push(identify(q).then(m => { m.authors.forEach(a => f.authors.add(a)); if (m.doc) { keep(m.doc, m.strength, f, gi); if (m.au) f.authors.add(m.doc.authors[0]); } }).catch(() => {}));
   };
   return {
     found,
     // ls: [{text, conf, strip, deg}]; lines on the same strip are also tried together, which often makes "title + author"
-    add(f, ls){
-      fr.push(f); f.authors = f.authors || new Set(); f.bag = wordBag(ls);
-      for (const l of ls) ask(lineQuery(l.text, l.conf), f);
-      const groups = {};
-      for (const l of ls) { const q = lineQuery(l.text, l.conf); if (q && l.strip >= 0) (groups[l.strip+'/'+l.deg] = groups[l.strip+'/'+l.deg] || []).push(q); }
-      for (const g of Object.values(groups)) if (g.length > 1) ask(g.join(' ').split(' ').slice(0,10).join(' '), f);
+    // spines: the strips are real spines (one book each), not overlapping cuts of the photo
+    add(f, ls, spines=false){
+      fr.push(f); f.authors = f.authors || new Set(); f.bag = wordBag(ls); f.spines = spines;
+      // the words of each spine (or flat book) on their own, so a title is only matched to words that sit together
+      const byStrip = {};
+      ls.forEach((l, i) => { const k = l.strip >= 0 ? l.strip : 'x'+i; (byStrip[k] = byStrip[k] || []).push(l); });
+      const strips = Object.values(byStrip);
+      f.groups = strips.map(wordBag);
+      f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(l.text)));   // each spine's words, without glued pairs
+      strips.forEach((g, gi) => {
+        for (const l of g) ask(lineQuery(l.text, l.conf), f, gi);
+        const qs = g.map(l => lineQuery(l.text, l.conf)).filter(Boolean);
+        if (qs.length > 1) ask([...new Set(qs.join(' ').split(' '))].slice(0,10).join(' '), f, gi);
+      });
     },
     async finish(say){
       say(`Looking up ${asked} pieces of text on Open Library…`);
@@ -412,8 +445,25 @@ function makeMatcher(){
       const works = {};
       await Promise.all([...authorsSeen].slice(0,15).map(a => olq(() => olSearch(`author=${enc(a)}&sort=editions`, 60)).then(ws => {
         works[a] = ws.filter(d => d.authors.some(x => last(x) === last(a)));
-        for (const f of fr) for (const d of works[a]) if (f.bag && bagMatch(d.title, f.bag, d.authors)) keep(d, 1.2, f);
       }).catch(() => {})));
+      for (const f of fr){
+        const named = l => (f.groups || []).filter(g => [...g].some(x => x === l || near(x, l))).length;
+        f.groups.forEach((g, gi) => {
+          // at most one book per spine from these lists: the one that explains its words best
+          const gl = [...g]; let best = null, bs = 0;
+          for (const a of Object.keys(works)){
+            const section = named(last(a)) >= 2;               // their name on several spines: their section of the shelf
+            for (const d of works[a]){
+              const m = bagMatch(d.title, g, d.authors); if (!m) continue;
+              const here = authorIn(d, gl);
+              if (m === 1 && !here && !section) continue;      // a word missing: the name must be on that spine
+              const sc = m + (here ? 1 : 0) + Math.log10(1+d.ed)/10;
+              if (sc > bs) { bs = sc; best = d; }
+            }
+          }
+          if (best) keep(best, 1.2, f, gi);
+        });
+      }
       // same title by different authors (two books called "Blood Heir"): prefer the author whose name is on the shelf
       await Promise.all([...found.values()].filter(v => v.frameRef && !authorIn(v.doc, [...v.frameRef.bag])).map(v =>
         olq(() => olSearch(`title=${enc(cleanTitle(v.doc.title))}`, 20)).then(docs => {
@@ -421,6 +471,31 @@ function makeMatcher(){
           const better = docs.find(d => norm(d.title) === norm(v.doc.title) && authorIn(d, bag));
           if (better) { found.delete(v.doc.key); found.set(better.key, {...v, doc:better}); }
         }).catch(() => {})));
+      // one book per spine: when several books claim the same spine, the one whose author is printed on it wins
+      // (two narrow spines can share a group, so books only compete when they were read from the same words)
+      const spineScore = v => (authorIn(v.doc, [...v.frameRef.groups[v.gi]]) ? 2 : 0) + v.strength + Math.log10(1+v.doc.ed)/10;
+      const key = d => words(d.title).filter(x => !STOP.has(x) && !NOISE.has(x));
+      const clash = (a, b) => { const ka = key(a.doc), kb = [...key(b.doc), ...b.doc.authors.flatMap(words)];
+        return ka.filter(x => kb.some(y => y === x || near(x, y))).length >= Math.max(1, ka.length*.5); };
+      const bySpine = new Map();
+      for (const [k, v] of [...found].sort((a, b) => spineScore(b[1]) - spineScore(a[1]))){
+        if (!v.frameRef?.spines || v.gi < 0) continue;
+        const sk = fr.indexOf(v.frameRef) + '/' + v.gi, kept = bySpine.get(sk) || [];
+        if (kept.some(o => clash(v, found.get(o)))) found.delete(k); else bySpine.set(sk, [...kept, k]);
+      }
+      // a book with no sign of its author anywhere must explain most of its spine's words ("Teach Yourself" on "Teach Yourself Visual C++ 6 in 21 Days")
+      for (const [k, v] of found){
+        // (well-known books, 10+ editions, are rarely the false hit this catches)
+        if (!v.frameRef?.spines || v.gi < 0 || v.doc.ed >= 10 || authorIn(v.doc, [...v.frameRef.bag])) continue;
+        const tw = words(v.doc.title), aw = v.doc.authors.flatMap(words).filter(x => x.length >= 3);
+        const content = [...new Set(v.frameRef.plain[v.gi])].filter(x => x.length >= 4 && /^[a-z]+$/.test(x) && !STOP.has(x) && !NOISE.has(x) && !/[^aeiouy]{4}/.test(x));
+        // a word counts as explained if it's a title word (or one letter short of one: "omns"), or part of an author's name ("prat", "neil")
+        const explained = x => tw.some(t => t === x || near(x, t) || (x.length >= 4 && t.length === x.length+1 && lev(x, t) <= 1)) || aw.some(a => a === x || near(x, a) || (x.length >= 3 && a.startsWith(x)));
+        if (content.length && content.filter(explained).length < content.length*.6) found.delete(k);
+      }
+      // an obscure book matched only by a phrase ("Java Essentials", 1 edition) with no sign of its author is a guess
+      // (photos read spine by spine are already checked above, so this is for pasted text)
+      for (const [k, v] of found) if (!v.frameRef?.spines && v.doc.ed < 3 && v.frameRef?.bag && !authorIn(v.doc, [...v.frameRef.bag])) found.delete(k);
       // the same book often has several Open Library records; keep one per title and author
       const byTitle = new Map();
       for (const v of found.values()){ const k = bookKey(v.doc.title, v.doc.authors[0]); const o = byTitle.get(k); if (!o || v.doc.ed > o.doc.ed) byTitle.set(k, v); }
@@ -445,9 +520,10 @@ function makeMatcher(){
 function spotAuthors(seen, works, fr, cands){
   const byLast = new Map();
   for (const a of seen){
-    const aw = words(a), l = last(a), given = aw.slice(0,-1).filter(x => x.length >= 3);
+    const aw = words(a), l = last(a), given = aw.slice(0,-1).filter(x => x.length >= 3 && x !== l);
+    if (new Set(aw).size < aw.length) continue; // junk records like "asdf asdf"
     const nFound = cands.filter(c => last(c.author) === l).length;
-    const named = l.length >= 4 && given.length && fr.some(f => { const B = [...(f.bag||[])]; return B.some(x => near(x,l)) && given.some(g => B.some(x => near(x,g))); });
+    const named = l.length >= 4 && given.length && fr.some(f => { const B = [...(f.bag||[])]; return B.some(x => near(x,l)) && given.some(g => B.some(x => near(x,g) && !near(x,l))); });
     if (!nFound && !named) continue;
     const o = byLast.get(l);
     if (!o || (works[a]?.length||0) > (works[o.name]?.length||0)) byLast.set(l, {name:a, nFound, works:works[a] || o?.works || []});
@@ -638,7 +714,7 @@ $('scan').onclick = async () => {
         st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${M.found.size} books found so far`;
         setP(.1 + (i+p)/fr.length*.75);
       }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
-      M.add(f, ls);
+      M.add(f, ls, engine === 'paddle');
       f.el?.classList.add('done'); f.canvas = null;
     }
     if (signal.aborted) throw {code:'cancelled'};
