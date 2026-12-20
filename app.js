@@ -54,16 +54,21 @@ function pool(n){
     next();
   });
 }
-const olq = pool(4);
+const olq = pool(6);    // Open Library answers most searches in well under a second; several at once saves a lot
 async function olSearch(params, limit=8){
   const ck = limit===8 ? params : params+'#'+limit;
   if (olCache[ck]) return olCache[ck];
   let r;
   for (let attempt=0; attempt<3; attempt++){
-    r = await fetch(`${OL}/search.json?${params}&limit=${limit}&fields=${FIELDS}`);
+    // a few searches stall for many seconds; give up on those and ask again, which is usually quick
+    const ac = new AbortController(), tm = setTimeout(() => ac.abort(), attempt < 2 ? 5000 : 12000);
+    try { r = await fetch(`${OL}/search.json?${params}&limit=${limit}&fields=${FIELDS}`, {signal: ac.signal}); }
+    catch (e) { r = null; if (attempt < 2) continue; throw e; }
+    finally { clearTimeout(tm); }
     if (r.status !== 429 && r.status < 500) break;
     await sleep(1500*(attempt+1));
   }
+  if (!r) throw new Error('Open Library timed out');
   if (!r.ok) throw new Error('Open Library ' + r.status);
   const j = await r.json();
   const docs = (j.docs||[]).map(d => ({
@@ -408,15 +413,16 @@ function matchScore(doc, lineW){
   return got.length/tw.length + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
 }
 // two text blocks that may be one cover: a book whose title is in one and whose author is in the other
-async function pairLookup(I, J){
+async function pairLookup(I, J, qI = '', qJ = ''){
   // the real words, not the glued pairs a word bag also holds
   const real = bag => [...bag].filter(w => /^[a-z]+$/.test(w) && ![...bag].some(x => x !== w && w.startsWith(x) && bag.has(w.slice(x.length))));
   const ri = real(I), rj = real(J), long = w => w.length >= 4 && !STOP.has(w) && !NOISE.has(w);
   const ws = [...new Set([...ri, ...rj])].filter(long).slice(0, 8);
   if (ws.length < 2) return null;
   // either half on its own is often the author's name or the title, which finds the book even when the other half is garbled
-  const qs = [ws.join(' OR '), ri.filter(w => w.length >= 2).join(' '), rj.filter(w => w.length >= 2).join(' ')].filter(q => q.replace(/ /g, '').length >= 4);
-  const docs = (await Promise.all(qs.map(q => olq(() => olSearch(`q=${enc(q)}`, 30)).catch(() => [])))).flat();
+  // (each half's own search already ran while reading the spines, so those come from the cache)
+  const qs = [ws.join(' OR '), qI || ri.filter(w => w.length >= 2).join(' '), qJ || rj.filter(w => w.length >= 2).join(' ')].filter(q => q.replace(/ /g, '').length >= 4);
+  const docs = (await Promise.all(qs.map((q, n) => olq(() => olSearch(`q=${enc(q)}`, n ? 8 : 30)).catch(() => [])))).flat();
   const common = (a, b) => { let m = 0; for (let x=0; x<a.length; x++) for (let y=0; y<b.length; y++){ let k = 0; while (a[x+k] && a[x+k] === b[y+k]) k++; if (k > m) m = k; } return m; };
   const named = (d, bag) => d.authors.some(a => words(a).filter(n => n.length >= 3).some(l => [...bag].some(w => w === l || near(w, l) || (l.length >= 5 && w.length >= 5 && common(w, l) >= 5))));
   let best = null, bs = 0;
@@ -479,14 +485,29 @@ function makeMatcher(){
       f.gbox = strips.map(g => { const bs = g.map(l => l.box).filter(Boolean); return bs.length ? {x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))} : null; });
       f.gtext = strips.map(g => g.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim());
       f.plain = strips.map(g => g.filter(l => l.conf >= 35).flatMap(l => words(l.text)));   // each spine's words, without glued pairs
+      // each spine's text as a whole first; its lines one by one only if that finds nothing (see finish)
       strips.forEach((g, gi) => {
-        for (const l of g) ask(lineQuery(l.text, l.conf), f, gi);
         const qs = g.map(l => lineQuery(l.text, l.conf)).filter(Boolean);
-        if (qs.length > 1) ask([...new Set(qs.join(' ').split(' '))].slice(0,10).join(' '), f, gi);
+        const whole = qs.length > 1 ? [...new Set(qs.join(' ').split(' '))].slice(0,10).join(' ') : qs[0] || '';
+        if (whole) ask(whole, f, gi);
+        f.gq = f.gq || []; f.gq[gi] = whole;
+        f.lineQs = f.lineQs || []; f.lineQs[gi] = qs.length > 1 ? qs : [];
       });
     },
     async finish(say){
       say(`Looking up ${asked} pieces of text on Open Library…`);
+      await Promise.all(lookups);
+      // spines that found nothing as a whole: try their lines one at a time (a single common word on its own is no use)
+      for (const f of fr){
+        // (a confident match: its author is on the spine, or every word of a longer title is,
+        //  and it accounts for most of what's written there: two spines read as one need both looked up)
+        const covers = v => { const tw = words(v.doc.title), aw = v.doc.authors.flatMap(words);
+          const c = [...new Set(f.plain[v.gi] || [])].filter(x => x.length >= 4 && /^[a-z]+$/.test(x) && !STOP.has(x) && !NOISE.has(x));
+          return !c.length || c.filter(x => tw.some(t => near(x, t) || t === x) || aw.some(a => near(x, a) || (x.length >= 4 && a.startsWith(x.slice(0, 4))))).length >= .8*c.length; };
+        const sureG = new Set([...found.values()].filter(v => v.frameRef === f && v.gi >= 0 && covers(v) && (authorIn(v.doc, [...f.groups[v.gi]]) || (words(cleanTitle(v.doc.title)).length >= 2 && bagMatch(v.doc.title, f.groups[v.gi], v.doc.authors) === 2))).map(v => v.gi));
+        (f.lineQs || []).forEach((qs, gi) => { if (sureG.has(gi)) return;
+          for (const q of qs) if (q.includes(' ') || q.length >= 6) ask(q, f, gi); });
+      }
       await Promise.all(lookups);
       // books lying face up: the author's name and the title can sit far apart on one cover.
       // Neighbours that found nothing on their own are tried together, as one book
@@ -500,7 +521,7 @@ function makeMatcher(){
           f.gtext.push(f.gtext[i] + ' / ' + f.gtext[j]); f.crops.push(f.pairCrops[k] || '');
           f.gbox.push({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)});
           f.merged = f.merged || {}; f.merged[gi] = [i, j];
-          lookups.push(pairLookup(f.groups[i], f.groups[j]).then(d => { if (!d) return; keep(d, 1.5, f, gi); const v = found.get(d.key); if (v.gi === gi) v.paired = true; }).catch(() => {}));
+          lookups.push(pairLookup(f.groups[i], f.groups[j], f.gq?.[i], f.gq?.[j]).then(d => { if (!d) return; keep(d, 1.5, f, gi); const v = found.get(d.key); if (v.gi === gi) v.paired = true; }).catch(() => {}));
         });
       }
       await Promise.all(lookups);
