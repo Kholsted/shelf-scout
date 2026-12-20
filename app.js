@@ -233,24 +233,43 @@ function stripCanvas(src, sx, sw, deg, inv, up){
   x.drawImage(src, sx, 0, sw, src.height, -W/2, -H/2, W, H);
   return tone(c, inv);
 }
-const STRIPS = 18;
-// read one frame: overlapping one-spine-wide strips, plus the whole frame for books lying flat
-async function readFrame(cv, signal, onStep){
-  const lines = [];
-  const step = cv.width/STRIPS, sw = step*2, up = Math.min(3, Math.max(1, 240/sw));
-  for (let s=0; s<STRIPS-1 && !signal.aborted; s++){
+// the same for a horizontal band, for books lying flat in a stack
+function bandCanvas(src, sy, sh, deg, inv, up){
+  const W = src.width*up, H = sh*up, c = document.createElement('canvas'), x = c.getContext('2d');
+  c.width = W; c.height = H;
+  x.translate(W/2, H/2); x.rotate(deg*Math.PI/180);
+  x.drawImage(src, 0, sy, src.width, sh, -W/2, -H/2, W, H);
+  return tone(c, inv);
+}
+const STRIPS = 18, BANDS = 14;
+// letters read best at different sizes on different shelves, so every strip is read at two sizes
+const SIZES = [240, 160];
+// read one frame: overlapping one-spine-wide upright strips, then horizontal bands for books lying flat
+async function readFrame(cv, signal, onStep, sizes=SIZES){
+  const lines = [], total = sizes.length*(STRIPS+BANDS-2); let done = 0;
+  // try each way of turning the strip; the upside-down and light-on-dark versions only if needed
+  const readCut = async (make, ways, id) => {
     let best = 0;
-    // most English spines read top-to-bottom (-90); try the other way and light-on-dark only if needed
-    for (const [deg, inv] of [[-90,0],[-90,1],[90,0],[90,1]]){
-      if (deg === 90 && best >= 70) break;
+    for (const [deg, inv] of ways){
+      if (deg !== ways[0][0] && best >= 70) break;
       if (inv && best >= 80) continue;
-      for (const l of await ocrLines(stripCanvas(cv, s*step, sw, deg, inv, up), 3)){
-        lines.push({...l, strip:s, deg});
+      for (const l of await ocrLines(make(deg, inv), 3)){
+        lines.push({...l, strip:id, deg});
         if (lineQuery(l.text, l.conf)) best = Math.max(best, l.conf);
       }
     }
-    onStep?.((s+1)/(STRIPS+1));
+    onStep?.(++done/total);
+  };
+  for (const [k, size] of sizes.entries()){
+    // most English spines read top-to-bottom (-90)
+    const step = cv.width/STRIPS, sw = step*2, up = Math.min(3, Math.max(.4, size/sw));
+    for (let s=0; s<STRIPS-1 && !signal.aborted; s++)
+      await readCut((deg, inv) => stripCanvas(cv, s*step, sw, deg, inv, up), [[-90,0],[-90,1],[90,0],[90,1]], k*1000+s);
+    const bstep = cv.height/BANDS, bh = bstep*2, bup = Math.min(3, Math.max(.4, size/bh));
+    for (let s=0; s<BANDS-1 && !signal.aborted; s++)
+      await readCut((deg, inv) => bandCanvas(cv, s*bstep, bh, deg, inv, bup), [[0,0],[0,1],[180,0],[180,1]], k*1000+100+s);
   }
+  // and the whole frame once, which catches big lettering the strips cut in half
   for (const inv of [0,1]) { if (signal.aborted) break; (await ocrLines(rotate(cv, 0, inv), 3)).forEach(l => lines.push({...l, strip:-1, deg:0})); }
   onStep?.(1);
   return lines;
@@ -271,7 +290,7 @@ function bagMatch(title, bag){
   const B = [...bag];
   // also look inside glued-together words: "seemollow" holds "hollow" with one letter misread
   const inside = (x,t) => t.length >= 5 && x.length > t.length && [...Array(x.length-t.length+1)].some((_,i) => lev(x.substr(i,t.length), t) <= 1);
-  const has = t => bag.has(t) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
+  const has = t => bag.has(t) || (t.length >= 4 && bag.has(t.replace(/s$/,''))) || B.some(x => near(x,t) || (x.length>=4 && t.startsWith(x) && t.length-x.length<=2) || inside(x,t));
   const got = tw.filter(has);
   if (got.length === tw.length) return true;
   // one unreadable word is fine on a longer title, if the words that were read are substantial
@@ -495,7 +514,7 @@ $('scan').onclick = async () => {
       const ls = await readFrame(f.canvas, signal, p => {
         st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${found.size} books found so far`;
         setP(.1 + (i+p)/fr.length*.75);
-      });
+      }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
       f.bag = wordBag(ls);
       for (const l of ls) ask(lineQuery(l.text, l.conf), f);
       // all readable lines on one strip together often make "title + author"
@@ -509,6 +528,9 @@ $('scan').onclick = async () => {
     await Promise.all(lookups);
     // shelves are sorted by author: check each author's other books against every word seen on that shelf
     const authorsSeen = new Set(fr.flatMap(f => [...(f.authors||[])]));
+    // "Anderson" read out of "Sanderson" is not a second author
+    for (const a of [...authorsSeen]){ const l = last(a);
+      if ([...authorsSeen].some(o => { const ol = last(o); return ol !== l && ol.length > l.length && ol.includes(l); })) authorsSeen.delete(a); }
     if (authorsSeen.size) st.textContent = `Checking other books by ${[...authorsSeen].slice(0,3).join(', ')}${authorsSeen.size>3 ? '…' : ''}`;
     await Promise.all([...authorsSeen].slice(0,15).map(a => olq(() => olSearch(`author=${enc(a)}&sort=editions`, 60)).then(works => {
       for (const f of fr) for (const d of works)
@@ -525,6 +547,10 @@ $('scan').onclick = async () => {
     const byTitle = new Map();
     for (const v of found.values()){ const k = bookKey(v.doc.title, v.doc.authors[0]); const o = byTitle.get(k); if (!o || v.doc.ed > o.doc.ed) byTitle.set(k, v); }
     found.clear(); byTitle.forEach(v => found.set(v.doc.key, v));
+    // "ANDERSON" is often just part of "SANDERSON": drop a book whose author's name sits inside another found author's
+    const lastNames = new Set([...found.values()].flatMap(v => v.doc.authors.map(last)));
+    for (const [k, v] of found){ const l = last(v.doc.authors[0] || '');
+      if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
     let cands = [...found.values()].map(({doc, frame, thumb}) => toCand(doc, frame, thumb));
     if (!cands.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in below.');
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score);
