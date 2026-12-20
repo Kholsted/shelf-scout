@@ -269,15 +269,17 @@ function paddleLines(rs){
       // one spine: lined up along it, or side-by-side lines of the same title
       ? over(A.x0, A.x1, B.x0, B.x1) > .5 || (gap(A.x0, A.x1, B.x0, B.x1) < .6*t && over(A.y0, A.y1, B.y0, B.y1) > .3)
       // one flat book or label: the same line, or lines stacked tightly ("WHITE / TEETH / ZADIE / SMITH")
-      : (over(A.y0, A.y1, B.y0, B.y1) > .5 && gap(A.x0, A.x1, B.x0, B.x1) < 1.5*t) || (over(A.x0, A.x1, B.x0, B.x1) > .5 && gap(A.y0, A.y1, B.y0, B.y1) < .8*t);
+      // (words on one line need letters of a similar size: big title letters beside small ones are usually the next book)
+      : (over(A.y0, A.y1, B.y0, B.y1) > .5 && gap(A.x0, A.x1, B.x0, B.x1) < .8*t && Math.max(th(a), th(b)) < 1.6*t) || (over(A.x0, A.x1, B.x0, B.x1) > .5 && gap(A.y0, A.y1, B.y0, B.y1) < .8*t);
     if (same) join(i, j);
   }
   // short level labels on an upright spine ("Lathi", "Second Edition") belong to that spine
-  const spans = {};
-  rs.forEach((r, i) => { if (!r.vertical) return; const k = find(i), s = spans[k] || (spans[k] = {x0: 1e9, x1: -1e9});
-    s.x0 = Math.min(s.x0, r.box.x0); s.x1 = Math.max(s.x1, r.box.x1); });
+  // (only on shelves of upright spines: on books lying flat, odd sideways bits of cover art would swallow the titles)
+  const spans = {}, upright = rs.filter(r => r.vertical).length >= .4*rs.length;
+  rs.forEach((r, i) => { if (!r.vertical) return; const k = find(i), s = spans[k] || (spans[k] = {x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9});
+    s.x0 = Math.min(s.x0, r.box.x0); s.x1 = Math.max(s.x1, r.box.x1); s.y0 = Math.min(s.y0, r.box.y0); s.y1 = Math.max(s.y1, r.box.y1); });
   rs.forEach((r, i) => {
-    if (r.vertical) return;
+    if (r.vertical || !upright) return;
     const cx = (r.box.x0 + r.box.x1)/2, w = r.box.x1 - r.box.x0;
     let best = null, bd = 1e9;
     for (const [k, s] of Object.entries(spans)){
@@ -332,7 +334,7 @@ function wordBag(lines){
 }
 // with the author known to be on the shelf: are the title's words among these words (one spine's)?
 // 2 = every word, 1 = all but one, 0 = no
-function bagMatch(title, bag, authors=[]){
+function bagMatch(title, bag, authors=[], authorElsewhere=false){
   const aw = new Set(authors.flatMap(words)), all = words(cleanTitle(title));
   // a "title" that is just the author's name ("George Orwell", "The Worlds of Robert A. Heinlein") proves nothing
   const tw = all.filter(x => !STOP.has(x) && !aw.has(x));
@@ -351,7 +353,8 @@ function bagMatch(title, bag, authors=[]){
   const got = tw.filter(has);
   if (got.length === tw.length) return 2;
   // one unreadable word is fine on a longer title, if the words that were read are substantial
-  return tw.length >= 3 && got.length === tw.length-1 && got.join('').length >= 8 ? 1 : 0;
+  // (with the author confirmed nearby, a two-word title may lose its shorter word: "vanishing hal")
+  return (tw.length >= 3 || authorElsewhere) && got.length === tw.length-1 && got.join('').length >= (authorElsewhere ? 6 : 8) ? 1 : 0;
 }
 const UI = /\b(rating|ratings|want to read|currently reading|shelves|shelved|date read|date added|review|reviews|edit|my books|goodreads|avg|follow|search|home|browse|community)\b/i;
 function lineQuery(text, conf, minConf=45){
@@ -384,6 +387,28 @@ function matchScore(doc, lineW){
   // a one-word title needs the rest of the line to be its author: "Writing as Richard Bachman" is not "On Writing"
   if (covered < content.length*(fw.length === 1 ? .75 : .5)) return 0;
   return got.length/tw.length + (au ? .6 : 0) + Math.log10(1+doc.ed)/10;
+}
+// two text blocks that may be one cover: a book whose title is in one and whose author is in the other
+async function pairLookup(I, J){
+  // the real words, not the glued pairs a word bag also holds
+  const real = bag => [...bag].filter(w => /^[a-z]+$/.test(w) && ![...bag].some(x => x !== w && w.startsWith(x) && bag.has(w.slice(x.length))));
+  const ri = real(I), rj = real(J), long = w => w.length >= 4 && !STOP.has(w) && !NOISE.has(w);
+  const ws = [...new Set([...ri, ...rj])].filter(long).slice(0, 8);
+  if (ws.length < 2) return null;
+  // either half on its own is often the author's name or the title, which finds the book even when the other half is garbled
+  const qs = [ws.join(' OR '), ri.filter(w => w.length >= 2).join(' '), rj.filter(w => w.length >= 2).join(' ')].filter(q => q.replace(/ /g, '').length >= 4);
+  const docs = (await Promise.all(qs.map(q => olq(() => olSearch(`q=${enc(q)}`, 30)).catch(() => [])))).flat();
+  const common = (a, b) => { let m = 0; for (let x=0; x<a.length; x++) for (let y=0; y<b.length; y++){ let k = 0; while (a[x+k] && a[x+k] === b[y+k]) k++; if (k > m) m = k; } return m; };
+  const named = (d, bag) => d.authors.some(a => words(a).filter(n => n.length >= 3).some(l => [...bag].some(w => w === l || near(w, l) || (l.length >= 5 && w.length >= 5 && common(w, l) >= 5))));
+  let best = null, bs = 0;
+  for (const d of docs){
+    const t1 = bagMatch(d.title, I, d.authors, true), t2 = bagMatch(d.title, J, d.authors, true);
+    const s = Math.max(named(d, J) ? t1 : 0, named(d, I) ? t2 : 0);
+    if (!s) continue;
+    const sc = s + Math.log10(1 + (d.ed || 0))/10;
+    if (sc > bs) { bs = sc; best = d; }
+  }
+  return best;
 }
 async function identify(query){
   const lineW = query.split(' ');
@@ -429,6 +454,7 @@ function makeMatcher(){
       const byStrip = {};
       ls.forEach((l, i) => { const k = l.strip >= 0 ? l.strip : 'x'+i; (byStrip[k] = byStrip[k] || []).push(l); });
       const strips = Object.values(byStrip);
+      f.strips = strips;
       f.groups = strips.map(wordBag);
       // where each spine sits in the photo (0..1), to point it out later
       f.gbox = strips.map(g => { const bs = g.map(l => l.box).filter(Boolean); return bs.length ? {x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))} : null; });
@@ -442,6 +468,22 @@ function makeMatcher(){
     },
     async finish(say){
       say(`Looking up ${asked} pieces of text on Open Library…`);
+      await Promise.all(lookups);
+      // books lying face up: the author's name and the title can sit far apart on one cover.
+      // Neighbours that found nothing on their own are tried together, as one book
+      for (const f of fr){
+        if (!f.pairs?.length) continue;
+        const sure = new Set([...found.values()].filter(v => v.frameRef === f && v.strength >= 2).map(v => v.gi));
+        f.pairs.forEach(([i, j], k) => {
+          if (sure.has(i) && sure.has(j)) return;
+          const g = [...f.strips[i], ...f.strips[j]], gi = f.groups.length, A = f.gbox[i], B = f.gbox[j];
+          f.strips.push(g); f.groups.push(wordBag(g)); f.plain.push([...f.plain[i], ...f.plain[j]]);
+          f.gtext.push(f.gtext[i] + ' / ' + f.gtext[j]); f.crops.push(f.pairCrops[k] || '');
+          f.gbox.push({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)});
+          f.merged = f.merged || {}; f.merged[gi] = [i, j];
+          lookups.push(pairLookup(f.groups[i], f.groups[j]).then(d => { if (!d) return; keep(d, 1.5, f, gi); const v = found.get(d.key); if (v.gi === gi) v.paired = true; }).catch(() => {}));
+        });
+      }
       await Promise.all(lookups);
       // shelves are sorted by author: check each author's other books against every word seen on that shelf
       const authorsSeen = new Set(fr.flatMap(f => [...f.authors]));
@@ -493,7 +535,7 @@ function makeMatcher(){
       // a book with no sign of its author anywhere must explain most of its spine's words ("Teach Yourself" on "Teach Yourself Visual C++ 6 in 21 Days")
       for (const [k, v] of found){
         // (well-known books, 10+ editions, are rarely the false hit this catches)
-        if (!v.frameRef?.spines || v.gi < 0 || v.doc.ed >= 10 || authorIn(v.doc, [...v.frameRef.bag])) continue;
+        if (!v.frameRef?.spines || v.gi < 0 || v.paired || v.doc.ed >= 10 || authorIn(v.doc, [...v.frameRef.bag])) continue;
         const tw = words(v.doc.title), aw = v.doc.authors.flatMap(words).filter(x => x.length >= 3);
         const content = [...new Set(v.frameRef.plain[v.gi])].filter(x => x.length >= 4 && /^[a-z]+$/.test(x) && !STOP.has(x) && !NOISE.has(x) && !/[^aeiouy]{4}/.test(x));
         // a word counts as explained if it's a title word (or one letter short of one: "omns"), or part of an author's name ("prat", "neil")
@@ -530,10 +572,15 @@ function makeMatcher(){
       const misses = [];
       for (const f of fr){
         if (!f.spines || !f.gbox) continue;
+        const partHit = new Set(hit.filter(h => h.f === f).flatMap(h => { const gi = f.gbox.indexOf(h.b); return f.merged?.[gi] || []; }));
         f.gbox.forEach((b, gi) => {
+          if (f.merged?.[gi] || partHit.has(gi)) return;
           if (!b || hit.some(h => h.f === f && (h.b === b || inter(h.b, b) > .4*area(b)))) return;
           const text = f.gtext?.[gi] || '', real = words(text).filter(w => /^[a-z]{3,}$/.test(w));
           if (!real.length || real.join('').length < 5) return;   // price stickers, logos, stray letters
+          // just the name or title of a book already found here (an author's name printed apart from the title)
+          const known = new Set([...found.values()].filter(v => v.frameRef === f).flatMap(v => [...words(v.doc.title), ...v.doc.authors.flatMap(words)]));
+          if (real.filter(w => [...known].some(k => near(w, k))).length >= Math.max(1, .6*real.length)) return;
           misses.push({text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || ''});
         });
       }
@@ -744,6 +791,8 @@ $('scan').onclick = async () => {
       }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
       M.add(f, ls, engine === 'paddle');
       f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
+      f.pairs = coverPairs(f, cv);
+      f.pairCrops = f.pairs.map(([i, j]) => { const A = f.gbox[i], B = f.gbox[j]; return cropSpine(cv, padBox({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)})); });
       f.el?.classList.add('done'); f.canvas = null;
     }
     if (signal.aborted) throw {code:'cancelled'};
@@ -846,6 +895,46 @@ $('zimg').onclick = () => {
   w.scrollLeft = w.scrollWidth*cx - w.clientWidth/2; w.scrollTop = w.scrollHeight*cy - w.clientHeight/2;
 };
 $('zmark').onclick = () => $('zimg').click();
+// pairs of text blocks that could be the top and bottom of one cover lying face up:
+// lined up, not too far apart for a book's shape, nothing written in between, and no book edge in between
+function coverPairs(f, cv){
+  const out = [], G = f.gbox || [], W = cv.width, H = cv.height;
+  const flat = G.map((b, i) => b && f.strips[i].every(l => !l.deg));
+  let px = null;
+  for (let i=0; i<G.length; i++) for (let j=0; j<G.length; j++){
+    if (i === j || !flat[i] || !flat[j]) continue;
+    const U = G[i], L = G[j]; if (L.y0 <= U.y1) continue;               // U above L
+    const uw = (U.x1-U.x0)*W, lw = (L.x1-L.x0)*W, mw = Math.max(uw, lw);
+    const ov = (Math.min(U.x1, L.x1) - Math.max(U.x0, L.x0))*W / Math.min(uw, lw);
+    const dc = Math.abs((U.x0+U.x1) - (L.x0+L.x1))/2*W;
+    const gap = (L.y0 - U.y1)*H;
+    if (ov < .4 || dc > .35*mw || gap > 1.8*mw) continue;
+    // nothing else written in between
+    if (G.some((b, k) => b && k !== i && k !== j && (f.gtext?.[k] || '').replace(/[^a-z]/gi, '').length >= 4 && b.y0 >= U.y1 && b.y1 <= L.y0 && Math.min(b.x1, U.x1, L.x1) > Math.max(b.x0, Math.max(U.x0, L.x0)))) continue;
+    // a straight light/dark line right across is the edge of a book: two books, not one
+    const x0 = Math.floor(Math.min(U.x0, L.x0)*W), x1 = Math.ceil(Math.max(U.x1, L.x1)*W), y0 = Math.floor(U.y1*H), y1 = Math.ceil(L.y0*H);
+    if (bookEdgeBetween(cv, x0, y0, x1, y1)) continue;
+    out.push([i, j]);
+  }
+  // (a block may pair both up and down: the lookup only accepts a title on one and its author on the other)
+  return out.slice(0, 24);
+}
+function bookEdgeBetween(cv, x0, y0, x1, y1){
+  const w = x1-x0, h = y1-y0; if (w < 4 || h < 8) return false;
+  const k = Math.min(1, 160/w), sw = Math.max(4, Math.round(w*k)), sh = Math.max(8, Math.round(h*k));
+  const c = document.createElement('canvas'); c.width = sw; c.height = sh;
+  const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(cv, x0, y0, w, h, 0, 0, sw, sh);
+  const d = x.getImageData(0, 0, sw, sh).data, g = new Float32Array(sw*sh);
+  for (let p=0; p<sw*sh; p++) g[p] = .3*d[p*4] + .59*d[p*4+1] + .11*d[p*4+2];
+  // a row counts as an edge when nearly every column changes sharply there
+  const m = 2, skip = Math.max(2, Math.round(sh*.06));
+  for (let y=Math.max(m, skip); y<sh-Math.max(m, skip); y++){
+    let n = 0;
+    for (let xx=0; xx<sw; xx++) if (Math.abs(g[(y+m)*sw+xx] - g[(y-m)*sw+xx]) > 30) n++;
+    if (n > .8*sw) return true;
+  }
+  return false;
+}
 // a little room around a spine, so the close-up isn't cut tight to the letters
 function padBox(b){
   const w = b.x1-b.x0, h = b.y1-b.y0, px = Math.max(w*.25, .01), py = Math.max(h*.06, .01);
