@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="5">
+<meta name="app-version" content="6">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <header>
@@ -33,7 +33,7 @@
       <h2><span class="num">2</span>Your shelf video</h2>
       <p class="hint"><b>Photos work far better than video.</b> Stand close and take one photo per section of shelf, about 10–15 spines across, straight on, in good light. Each photo takes about half a minute to read.</p>
       <label class="drop" id="vidDrop"><input type="file" id="vid" accept="video/*,image/*" multiple><b>Choose a video or photos</b><span id="vidName">or drop them here</span></label>
-      <label class="row" for="every">Take a frame every <b id="everyOut">2.0 s</b><input type="range" id="every" min="0.5" max="4" step="0.5" value="2"></label>
+      <label class="row" for="every">For video, read one frame every <b id="everyOut">2.0 s</b><input type="range" id="every" min="0.5" max="4" step="0.5" value="2"></label>
       <div class="go">
         <button id="scan" disabled>Scan the shelves</button>
         <button id="stop" class="ghost" hidden>Stop</button>
@@ -72,6 +72,6 @@
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>
