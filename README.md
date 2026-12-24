@@ -7,11 +7,12 @@ It costs nothing to run and uses no AI:
 
 - **Spine reading:** PaddleOCR models run in your browser with ONNX Runtime Web (Tesseract.js as a backup on phones that can't run them). Your photos never leave your device.
 - **Barcode scanning:** the ZXing reader runs in your browser and reads the ISBN barcode (or a QR code with an ISBN) through your camera.
+- **Reading:** a Read tab opens your own EPUB books with epub.js and JSZip. Books are saved on your device (IndexedDB) and never uploaded.
 - **Word check:** an English word list from wordfreq, used to split run-together words ("THEFINISHER") before searching.
 - **Book searches:** Google Books first when it will answer without a key, otherwise Open Library (openlibrary.org). Book details, covers and subjects come from Open Library. Neither needs an account.
 - **Matching:** your Goodreads star ratings and favourites, by the authors and subjects of books you loved or disliked.
 
-Licences for the bundled files are in `models/` and `vendor/` (PaddleOCR: Apache-2.0, ONNX Runtime: MIT, ZXing: Apache-2.0, wordfreq data: CC BY-SA 4.0).
+Licences for the bundled files are in `models/` and `vendor/` (PaddleOCR: Apache-2.0, ONNX Runtime: MIT, ZXing: Apache-2.0, epub.js: BSD-2-Clause, JSZip: MIT, wordfreq data: CC BY-SA 4.0).
 
 ## Files
 

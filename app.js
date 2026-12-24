@@ -1607,8 +1607,9 @@ function libMatches(b){
 }
 function setView(v){
   document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
-  $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib';
+  $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib'; $('readview').hidden = v !== 'read';
   if (v === 'lib') renderLibView();
+  if (v === 'read') window.ShelfReader?.show();
 }
 document.querySelector('.views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 function renderLibView(){
