@@ -244,3 +244,6 @@ body.reading{overflow:hidden}
 #live:not(.review) #liveList{max-height:24dvh}
 .lvgo{flex-wrap:nowrap}
 .lvgo button{flex:1 1 0;min-width:0;padding-left:10px;padding-right:10px}
+#liveList .lvbook{grid-column:1/-1;font-weight:600}
+#liveList .lvau{grid-column:1/-1;margin:0}
+#liveList li>span:first-child{grid-column:1/-1}

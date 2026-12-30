@@ -1712,7 +1712,67 @@ const lvWords = t => [...new Set(words(t))];
 function lvSame(a, b){
   const x = lvWords(a), y = lvWords(b), [s, l] = x.length <= y.length ? [x, y] : [y, x];
   const m = s.filter(w => l.some(v => near(w, v))).length;
-  return s.length > 0 && m >= .8*s.length && m >= .6*l.length;
+  return s.length > 0 && m >= .8*s.length && m >= .6*l.length && !lvDiffer(a, b);
+}
+// letters only, in threes: the same spine read twice shares most of these even when words run together ("HARRYPOTTER")
+const lvTri = t => { const x = words(t).filter(w => w.length >= 2).join(''), o = new Set(); for (let i = 0; i + 3 <= x.length; i++) o.add(x.slice(i, i+3)); return o; };
+const lvLike = (a, b) => { const A = lvTri(a), B = lvTri(b), [S, L] = A.size <= B.size ? [A, B] : [B, A]; if (S.size < 4) return false; let m = 0; for (const t of S) if (L.has(t)) m++; return m >= .7*S.size && m >= .5*L.size && !lvDiffer(a, b); };
+// two readings of different books in a series share most words ("CHILDREN OF TIME" and "CHILDREN OF MEMORY"):
+// each has a real word of its own that's nowhere in the other
+const lvOwn = (a, b) => { const other = words(b).join(''); return words(unglue(words(a).join(' '))).some(w => w.length >= 4 && DICT?.has(w) && !other.includes(w) && !words(b).some(v => near(w, v))); };
+const lvDiffer = (a, b) => lvOwn(a, b) && lvOwn(b, a);
+// the words of a spine worth showing: junk such as logos ("SLOOMSAURT") is left out of the list (the matcher still sees it)
+function lvText(ls){
+  const keep = ls.filter(l => lineQuery(l.text, l.conf, 45, true) || words(l.text).some(w => w.length >= 4 && realWord(w) && DICT?.has(w)));
+  return (keep.length ? keep : ls).map(l => l.text).join(' ').replace(/\s+/g, ' ').trim();
+}
+// the search the matcher would make for a whole spine; empty when none of its text makes sense
+function lvQuery(ls){
+  const qs = ls.map(l => lineQuery(l.text, l.conf, 45, ls.length > 1)).filter(Boolean).map(q => unglue(q, true));
+  return qs.length > 1 ? [...new Set(qs.join(' ').split(' '))].slice(0, 10).join(' ') : qs[0] || '';
+}
+// a spine cut off by the edge of the picture: only part of its text is in view
+const lvCut = b => { const tall = (b.y1 - b.y0) > (b.x1 - b.x0); return tall ? (b.x0 < .015 || b.x1 > .985) : (b.y0 < .015 || b.y1 > .985); };
+// look a spine up while scanning: a found book is shown by its real title, and readings of the same book are merged
+function lvLookup(e){
+  if (!e.q || e.edited) return;
+  e.state = 'checking';
+  (async () => {
+    let m = await identify(e.q);
+    // words run together ("HARRYPOTTER"): try them split up as well
+    const loose = unglue(e.q, false);
+    if (!m?.doc && loose !== e.q) m = await identify(loose);
+    // still nothing: each line on its own ("READY PLAYER ONE" without the logo below it)
+    for (const q of e.qs || []) { if (m?.doc) break; if (q.split(' ').length >= 2 && q !== e.q) m = await identify(q); }
+    return m;
+  })().then(m => {
+    if (!live.entries.includes(e) || e.edited) return;
+    e.state = 'done';
+    // shown as found only when it's clear: its author is on the spine, or its title is long enough not to be a coincidence
+    // ("HARRY POTTER" alone matches a book of that name by someone else). The full search afterwards checks the rest.
+    if (!m?.doc || !(m.au || words(cleanTitle(m.doc.title)).filter(w => !STOP.has(w)).length >= 3)) { lvFold(e); return; }
+    e.book = {key: m.doc.key, title: cleanTitle(m.doc.title), author: m.doc.authors[0] || ''};
+    e.sure = true;
+    const twin = live.entries.find(x => x !== e && !x.edited && x.book?.key === e.book.key);
+    if (twin) lvMerge(twin, e);
+    // readings looked up earlier that turn out to be this book
+    live.entries.filter(x => !x.book && !x.edited && x.state === 'done').forEach(lvFold);
+  }).catch(() => { e.state = 'done'; }).then(() => { lvSave(); if ($('live').open) lvShow(); });
+}
+// a reading no book was found for, that holds a found book's whole title and at most one other word: the same spine
+function lvFold(e){
+  const w = words(unglue(words(e.text).join(' '))).filter(x => x.length >= 2);
+  const fits = live.entries.filter(x => x !== e && x.book && !x.edited).filter(x => {
+    const tw = words(x.book.title).filter(t => !STOP.has(t)), aw = words(x.book.author);
+    if (tw.length < 2 || !tw.every(t => w.some(v => v === t || near(v, t)))) return false;
+    return w.filter(v => !STOP.has(v) && !tw.some(t => v === t || near(v, t)) && !aw.some(a => v === a || near(v, a))).length <= 1;
+  });
+  if (fits.length === 1) lvMerge(fits[0], e);
+}
+function lvMerge(keep, gone){
+  keep.refs.push(...gone.refs); keep.sure = keep.sure || gone.sure;
+  if (gone.conf > keep.conf) Object.assign(keep, {text: gone.text, conf: gone.conf, crop: gone.crop, frame: gone.frame, thumb: gone.thumb});
+  live.entries = live.entries.filter(x => x !== gone);
 }
 const nbox = (b, cv) => ({x0: b.x0/cv.width, y0: b.y0/cv.height, x1: b.x1/cv.width, y1: b.y1/cv.height});
 const ubox = bs => ({x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))});
@@ -1727,18 +1787,22 @@ function lvLog(cv, rs){
   th.getContext('2d').drawImage(cv, 0, 0, th.width, th.height);
   const fi = live.frames.length, label = `live picture ${fi + 1}`;
   const fr = {label, thumb: th.toDataURL('image/jpeg', .6), ls: clean, crops: {}};
-  let hint = null, added = 0;
+  let hint = null, added = 0; const lvNew = [];
   for (const [strip, raw] of by(all)){
-    const box = padBox(ubox(raw.map(l => l.box))), ls = good.get(strip);
+    const raw0 = ubox(raw.map(l => l.box)), box = padBox(raw0), ls = good.get(strip);
+    if (lvCut(raw0)) { fr.ls = fr.ls.filter(l => l.strip !== strip); continue; }   // read in full in another picture
     if (!ls) {   // lettering there, but nothing readable
       if (!hint && raw.map(l => l.text).join('').replace(/[^a-z]/gi, '').length >= 4) hint = {crop: cropSpine(cv, box)};
       continue;
     }
     const crop = cropSpine(cv, box); fr.crops[strip] = crop;
-    const text = ls.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim();
+    const q = lvQuery(ls);
+    if (!q) continue;   // none of it makes sense as words: kept for the search, but not listed
+    const text = lvText(ls);
     const len = ls.reduce((s, l) => s + l.text.length, 0), conf = ls.reduce((s, l) => s + l.conf*l.text.length, 0)/len;
-    const old = live.entries.find(e => !e.edited && lvSame(e.text, text));
-    const e = old || {id: fi + '/' + strip, conf: 0, sure: false, refs: []};
+    const old = live.entries.find(e => !e.edited && (lvSame(e.text, text) || lvLike(e.text, text)));
+    const e = old || {id: fi + '/' + strip, conf: 0, sure: false, refs: [], q, qs: ls.map(l => lineQuery(l.text, l.conf, 45, true)).filter(Boolean).map(x => unglue(x, true))};
+    if (!old) lvNew.push(e);
     e.refs.push([fi, strip]);
     if (!e.edited && conf > e.conf) Object.assign(e, {text, conf, crop, frame: label, thumb: fr.thumb});
     // sure only when read clearly, or read the same way in two different pictures
@@ -1747,15 +1811,18 @@ function lvLog(cv, rs){
     if (!e.sure && !hint) hint = {crop: e.crop};
   }
   live.frames.push(fr);
+  lvNew.forEach(lvLookup);
   if (added) navigator.vibrate?.(60);
   lvSave();
   return {hint, added};
 }
 function lvShow(){
   const review = $('live').classList.contains('review'), L = live.entries;
+  const name = e => e.book ? `<b class="lvbook">${esc(e.book.title)}</b>${e.book.author ? `<span class="note lvau">${esc(e.book.author)}</span>` : ''}` : '';
+  const state = e => e.book || e.edited ? '' : e.state === 'checking' ? '<span class="note lvau">Checking…</span>' : `<span class="unsure">${e.sure ? 'No book found yet. Check the spelling.' : 'Not sure about this one. Check the spelling.'}</span>`;
   $('liveList').innerHTML = (review ? L : [...L].reverse()).map(e => review
-    ? `<li>${e.crop ? `<img src="${esc(e.crop)}" alt="">` : ''}<input value="${esc(e.text)}" data-lv="${esc(e.id)}" aria-label="What this spine says"><button class="ghost" data-del="${esc(e.id)}">Remove</button>${e.sure ? '' : '<span class="unsure">Not sure about this one. Check the spelling.</span>'}</li>`
-    : `<li><span>${esc(e.text)}</span>${e.sure ? '' : '<span class="unsure">not sure</span>'}</li>`).join('');
+    ? `<li>${e.crop ? `<img src="${esc(e.crop)}" alt="">` : ''}${name(e)}<input value="${esc(e.text)}" data-lv="${esc(e.id)}" aria-label="What this spine says"><button class="ghost" data-del="${esc(e.id)}">Remove</button>${state(e)}</li>`
+    : `<li>${e.book ? name(e) : `<span>${esc(e.text)}</span>`}${state(e)}</li>`).join('');
   $('liveTitle').textContent = review ? `Check your list (${L.length})` : L.length ? `${L.length} spine${L.length === 1 ? '' : 's'} logged` : 'Point at the spines';
   $('liveSearch').textContent = `Search ${L.length} spine${L.length === 1 ? '' : 's'}`;
   $('liveSearch').disabled = !L.length || lvSearching;
@@ -1871,7 +1938,7 @@ $('liveMore').onclick = () => lvStart();
 $('liveSearch').onclick = lvSearch;
 $('liveList').addEventListener('input', e => {
   const x = live.entries.find(x => x.id === e.target.dataset.lv); if (!x) return;
-  Object.assign(x, {text: e.target.value.trim(), edited: true, sure: true}); lvSave();
+  Object.assign(x, {text: e.target.value.trim(), edited: true, sure: true, book: null}); lvSave();
 });
 $('liveList').addEventListener('click', e => {
   const id = e.target.dataset.del; if (!id) return;
