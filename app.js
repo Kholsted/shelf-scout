@@ -454,7 +454,7 @@ function paddleLines(rs, cv=null){
 let engine = 'paddle';
 // ---------- what the reader saw, before it's searched ----------
 // cover blurbs, stickers and prices only slow the searches down and fill "Not found" with noise
-const BLURB = /#?\s*\d*\s*(new york times|usa today|sunday times|international|national|instant)?\s*best\s*-?\s*sell(ing|er)s?(\s+author)?|\bauthor of\b.*|\bfrom the author\b.*|\ba novel\b|\bnovel$|advance reader'?s?( edition| copy)?|uncorrected proof|not for (re)?sale|now a (major )?(motion picture|netflix|series)|soon to be a\b.*|book club (pick|edition)|bonus content|exclusive edition|only at \w+|deluxe edition|signed (edition|copy)|special edition|a love story|\bwinner of\b.*|\$\s*\d[\d.,]*|\d+\s*%( off)?|\bisbn\b[\d\s-]*/gi;
+const BLURB = /#?\s*\d*\s*(new york times|usa today|sunday times|international|national|instant)?\s*best\s*-?\s*sell(ing|er)s?(\s+author)?|\bauthor of\b.*|\bfrom the author\b.*|\ba novel\b|\bnovel$|advance reader'?s?( edition| copy)?|uncorrected proof|not for (re)?sale|now a (major )?(motion picture|netflix|series)|soon to be a\b.*|book club (pick|edition)|bonus content|exclusive edition|only at \w+|deluxe edition|signed (edition|copy)|special edition|a love story|\bwinner of\b.*|\$\s*\d[\d.,]*|\d+\s*%( off)?|\bisbn\b[\d\s-]*|\b(the\s+)?(original|complete|first|second|third)\s+(mistborn\s+)?(trilogy|series|saga|collection)\b|\b(book|volume|vol\.?)\s+(one|two|three|four|five|six|seven|\d+|[ivx]+)\b|\b(a|an)\s+\w+\s+novel\b|\b(25th|20th|10th|\d+th)\s+anniversary(\s+edition)?\b|\bmass market\b|\btrade paperback\b|\b(signet|tor|daw|ace|orbit|del rey|bantam|pocket|berkley|avon|harper|vintage|anchor|picador)\s+(books?|classics?|fantasy|science fiction)\b/gi;
 const realWord = x => x.length >= 2 && x.length <= 32 && /[aeiouy]/.test(x) && !/(.)\1\1/.test(x) && !/[^aeiouy]{5}/.test(x);
 // publisher names printed on spines ("HarperCollins", "Little, Brown", "Hanover Square Press"), in any order
 const PUBW = new Set('harper collins harpercollins hanover square press little brown company books publishing publishers penguin random house vintage simon schuster st martins martin macmillan hachette berkley avon william morrow grand central atria tor orbit del rey ballantine bantam knopf doubleday scribner riverhead viking putnam dutton mira harlequin sourcebooks bloomsbury quercus headline hodder faber picador anchor pantheon flatiron minotaur ace daw graydon park row ecco perennial voyager and co inc ltd'.split(' '));
@@ -489,10 +489,75 @@ function cleanRead(rs){
   }
   return out;
 }
+// ---------- a second look at spines that didn't match ----------
+// Every spine the reader saw is cut out of the full picture (with a narrow margin, so no neighbour gets in). Once the
+// first lookups are done, the ones that matched nothing are read again close up (PaddleReader.readCrop) and searched again.
+function keepSpines(cv, raw){
+  const by = new Map(); (raw || []).forEach(l => { if (l.box) by.set(l.strip, [...(by.get(l.strip) || []), l]); });
+  const out = [];
+  for (const ls of by.values()){
+    if (ls.map(l => l.text).join('').replace(/[^a-z]/gi, '').length < 3) continue;
+    const u = {x0: Math.min(...ls.map(l => l.box.x0)), y0: Math.min(...ls.map(l => l.box.y0)), x1: Math.max(...ls.map(l => l.box.x1)), y1: Math.max(...ls.map(l => l.box.y1))};
+    const tall = (u.y1-u.y0)*cv.height > (u.x1-u.x0)*cv.width, ax = tall ? .08 : .03, ay = tall ? .03 : .12;
+    const w0 = u.x1-u.x0, h0 = u.y1-u.y0;
+    const b = {x0: Math.max(0, u.x0 - w0*ax), y0: Math.max(0, u.y0 - h0*ay), x1: Math.min(1, u.x1 + w0*ax), y1: Math.min(1, u.y1 + h0*ay)};
+    const px = {x: b.x0*cv.width, y: b.y0*cv.height, w: (b.x1-b.x0)*cv.width, h: (b.y1-b.y0)*cv.height};
+    if (px.w < 6 || px.h < 6) continue;
+    const k = Math.min(1, 1800/Math.max(px.w, px.h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(px.w*k)); c.height = Math.max(1, Math.round(px.h*k));
+    c.getContext('2d').drawImage(cv, px.x, px.y, px.w, px.h, 0, 0, c.width, c.height);
+    out.push({box: u, text: ls.map(l => l.text).join(' '), jpg: c.toDataURL('image/jpeg', .9)});
+  }
+  return out;
+}
+const MAXLOOK = 24;
+async function secondLook(M, frames, say, signal){
+  if (engine !== 'paddle' || !PaddleReader.readCrop) return;
+  const got = await M.settle();
+  const area = b => Math.max(0, b.x1-b.x0)*Math.max(0, b.y1-b.y0);
+  const inter = (a, b) => area({x0: Math.max(a.x0,b.x0), y0: Math.max(a.y0,b.y0), x1: Math.min(a.x1,b.x1), y1: Math.min(a.y1,b.y1)});
+  const hits = got.filter(v => v.gi >= 0 && v.frameRef?.gbox?.[v.gi]).map(v => ({f: v.frameRef, b: v.frameRef.gbox[v.gi]}));
+  // half of a spine that was found from its other half ("SARAH / A COURT OF"), or a name already known: nothing to look for
+  const known = [...new Set(got.flatMap(v => [...words(v.doc.title), ...v.doc.authors.flatMap(words)]))];
+  const isKnown = w => known.some(k => near(w, k) || (w.length >= 4 && k.length >= 4 && (k.startsWith(w) || w.startsWith(k))));
+  const todo = [];
+  for (const f of frames) for (const sp of f.hiSp || []){
+    const real = words(unglue(words(sp.text).join(' '))).filter(w => /^[a-z]{3,}$/.test(w) && !STOP.has(w));
+    if (real.length && real.filter(isKnown).length >= .6*real.length) continue;
+    if (hits.some(h => (h.f === f || h.f.label === f.label) && inter(h.b, sp.box) > .5*Math.min(area(h.b), area(sp.box)))) continue;
+    // the same spine in several video frames: one look is enough
+    if (todo.some(t => lvSame(t.sp.text, sp.text) || lvLike(t.sp.text, sp.text))) continue;
+    todo.push({f, sp});
+  }
+  todo.sort((a, b) => b.sp.text.length - a.sp.text.length);
+  const list = todo.slice(0, MAXLOOK);
+  for (const [i, {f, sp}] of list.entries()){
+    if (signal?.aborted) return;
+    say(`Taking a closer look at ${list.length} spine${list.length === 1 ? '' : 's'}… ${i+1} of ${list.length}`);
+    try {
+      const im = new Image(); im.src = sp.jpg; await im.decode();
+      const c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight; c.getContext('2d').drawImage(im, 0, 0);
+      const rs = await PaddleReader.readCrop(c, {x0: 0, y0: 0, x1: c.width, y1: c.height}, signal);
+      if (!rs.length) continue;
+      // the cut-out holds just this spine (its margin is narrow), so all of its text counts
+      const g = cleanRead(paddleLines(rs, c));
+      if (!g.length) continue;
+      const text = g.map(l => l.text).join(' ');
+      if (words(text).join(' ') === words(sp.text).join(' ')) continue;   // read the same way: nothing new to search
+      const pf = {label: f.label, thumb: f.thumb, authors: new Set(), second: true, around: f.bag};
+      M.add(pf, g.map(l => ({...l, strip: 0, box: sp.box})), true);
+      const gi = (f.gbox || []).findIndex(b => b && inter(b, sp.box) > .5*area(b));
+      pf.crops = [f.crops?.[gi] || '']; pf.pairs = []; pf.pairCrops = [];
+    } catch {}
+  }
+}
 async function readFrame(cv, signal, onStep, sizes=SIZES){
   // (lines are grouped into books first, with everything the reader saw, and cleaned after)
-  if (engine === 'paddle') return cleanRead(paddleLines(await PaddleReader.read(cv, onStep, signal), cv))
-    .map(l => ({...l, box: l.box && {x0: l.box.x0/cv.width, y0: l.box.y0/cv.height, x1: l.box.x1/cv.width, y1: l.box.y1/cv.height}}));
+  if (engine === 'paddle') {
+    const px = paddleLines(await PaddleReader.read(cv, onStep, signal), cv);
+    const N = ls => ls.map(l => ({...l, box: l.box && {x0: l.box.x0/cv.width, y0: l.box.y0/cv.height, x1: l.box.x1/cv.width, y1: l.box.y1/cv.height}}));
+    const out = N(cleanRead(px)); out.raw = N(px); return out;
+  }
   const lines = [], total = sizes.length*(STRIPS+BANDS-2); let done = 0;
   // try each way of turning the strip; the upside-down and light-on-dark versions only if needed
   const readCut = async (make, ways, id) => {
@@ -662,7 +727,33 @@ async function pairLookup(I, J, qI = '', qJ = ''){
   return best?.gb ? olq(() => toOL(best)) : best;
 }
 // scoreQ: all the words on the spine, when only some of them are searched
-async function identify(query, scoreQ = query){
+// one letter wrong ("crwell", "obbit", "misry"): the most common real word one edit away, or null
+const ABC = 'abcdefghijklmnopqrstuvwxyz';
+function fixWord(w){
+  if (!DICT || w.length < 4 || !/^[a-z]+$/.test(w) || DICT.has(w)) return null;
+  let best = null, br = 60000;
+  const tryW = x => { const r = DICT.get(x); if (r !== undefined && r < br && x.length >= 4) { br = r; best = x; } };
+  for (let i = 0; i <= w.length; i++){
+    if (i < w.length) { tryW(w.slice(0, i) + w.slice(i+1)); for (const c of ABC) tryW(w.slice(0, i) + c + w.slice(i+1)); }
+    for (const c of ABC) tryW(w.slice(0, i) + c + w.slice(i));
+  }
+  return best;
+}
+const fixQuery = q => q.split(' ').map(w => fixWord(w) || w).join(' ');
+// initials glued to a name ("jrrtolkien", "jkrowling"): split off, so the name can be found
+const splitInitials = q => q.split(' ').map(w => { const m = /^([b-df-hj-np-tv-z]{1,3})([a-z]{5,})$/.exec(w); return m && DICT?.has(m[2]) && !DICT.has(w) ? m[1] + ' ' + m[2] : w; }).join(' ');
+async function identify(query, scoreQ = query, fixed = false){
+  const r = await identify0(query, scoreQ);
+  if (r.doc || fixed) return r;
+  // nothing found: try again with initials split off names, then with one-letter misreadings put right too.
+  // A guess like that only counts when the author was read too ("princi" -> "prince" otherwise finds the wrong book)
+  const iq = splitInitials(query), is = splitInitials(scoreQ);
+  if (iq !== query) { const r2 = await identify0(iq, is); if (r2.doc && r2.au) return r2; if (r2.authors.length) r.authors.push(...r2.authors); }
+  const fq = fixQuery(iq);
+  if (fq !== iq) { const r3 = await identify0(fq, fixQuery(is)); if (r3.doc && r3.au) return r3; if (r3.authors.length) r.authors.push(...r3.authors); }
+  return r;
+}
+async function identify0(query, scoreQ = query){
   const lineW = scoreQ.split(' ');
   let docs = await olq(() => searchQ(query));
   // nothing for every word together: search for any of the longer words and let matching sort it out
@@ -729,6 +820,8 @@ function makeMatcher(){
   };
   return {
     found,
+    // every lookup so far finished: what has been found
+    async settle(){ let n; do { n = lookups.length; await Promise.all(lookups); } while (lookups.length !== n); return [...found.values()]; },
     // ls: [{text, conf, strip, deg}]; lines on the same strip are also tried together, which often makes "title + author"
     // spines: the strips are real spines (one book each), not overlapping cuts of the photo
     add(f, ls, spines=false){
@@ -846,6 +939,9 @@ function makeMatcher(){
         const explained = x => tw.some(t => t === x || near(x, t) || (x.length >= 4 && t.length === x.length+1 && lev(x, t) <= 1)) || aw.some(a => a === x || near(x, a) || (x.length >= 3 && a.startsWith(x)));
         if (content.length && content.filter(explained).length < content.length*.6) found.delete(k);
       }
+      // found only on a second, closer look: its author must be in the picture, or a title of 3+ words read in full
+      // (half a spine, "SARAH / A COURT", otherwise finds "Sarah Court")
+      for (const [k, v] of found) if (v.frameRef?.second && !authorIn(v.doc, [...v.frameRef.bag, ...(v.frameRef.around || [])]) && words(cleanTitle(v.doc.title)).filter(w => !STOP.has(w)).length < 3) found.delete(k);
       // an obscure book matched only by a phrase ("Java Essentials", 1 edition) with no sign of its author is a guess
       // (photos read spine by spine are already checked above, so this is for pasted text)
       for (const [k, v] of found) if (!v.frameRef?.spines && v.doc.ed < 3 && v.frameRef?.bag && !authorIn(v.doc, [...v.frameRef.bag])) found.delete(k);
@@ -1106,11 +1202,14 @@ $('scan').onclick = async () => {
         setP(.1 + (i+p)/fr.length*.75);
       }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
       M.add(f, ls, engine === 'paddle');
+      f.hiSp = keepSpines(cv, ls.raw);
       f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
       f.pairs = coverPairs(f, cv);
       f.pairCrops = f.pairs.map(([i, j]) => { const A = f.gbox[i], B = f.gbox[j]; return cropSpine(cv, padBox({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)})); });
       f.el?.classList.add('done'); f.canvas = null;
     }
+    if (signal.aborted) throw {code:'cancelled'};
+    await secondLook(M, fr, t => st.textContent = t, signal);
     if (signal.aborted) throw {code:'cancelled'};
     const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
     misses = miss || []; store.set('sf-misses', misses);
@@ -1704,7 +1803,7 @@ showLib(); render(); ready(); route();
 const LV0 = {frames: [], entries: [], dropped: []};
 let live = (() => { const s = store.get('sf-live2'); return s?.frames ? s : {...LV0, frames: [], entries: [], dropped: []}; })();
 // frames: [{label, thumb, ls, crops:{strip: dataURL}}]; entries: [{id, text, conf, sure, edited, crop, frame, thumb, refs:[[frame, strip]]}]
-let lvStream = null, lvTimer = 0, lvBusy = false, lvLast = null, lvBest = null, lvRun = 0, lvSearching = false, lvMoved = 0;
+let lvShot = null, lvStream = null, lvTimer = 0, lvBusy = false, lvLast = null, lvBest = null, lvRun = 0, lvSearching = false, lvMoved = 0;
 const lvSay = t => $('liveMsg').textContent = t;
 const lvSave = () => { if (!store.set('sf-live2', live)) store.set('sf-live2', {...live, frames: live.frames.map(f => ({...f, thumb: '', crops: {}})), entries: live.entries.map(e => ({...e, thumb: '', crop: ''}))}); };
 const lvWords = t => [...new Set(words(t))];
@@ -1786,11 +1885,13 @@ function lvLog(cv, rs){
   const th = document.createElement('canvas'); [th.width, th.height] = fit(cv.width, cv.height, 720);
   th.getContext('2d').drawImage(cv, 0, 0, th.width, th.height);
   const fi = live.frames.length, label = `live picture ${fi + 1}`;
-  const fr = {label, thumb: th.toDataURL('image/jpeg', .6), ls: clean, crops: {}};
+  const fr = {label, thumb: th.toDataURL('image/jpeg', .6), ls: clean, crops: {}, marks: []};
+  lvHi.set(fi, keepSpines(cv, all));
   let hint = null, added = 0; const lvNew = [];
   for (const [strip, raw] of by(all)){
     const raw0 = ubox(raw.map(l => l.box)), box = padBox(raw0), ls = good.get(strip);
-    if (lvCut(raw0)) { fr.ls = fr.ls.filter(l => l.strip !== strip); continue; }   // read in full in another picture
+    if (lvCut(raw0)) { fr.ls = fr.ls.filter(l => l.strip !== strip); fr.marks.push({box: raw0, strip, kind: 'cut'}); continue; }   // read in full in another picture
+    fr.marks.push({box: raw0, strip, kind: ls && lvQuery(ls) ? 'spine' : 'junk'});
     if (!ls) {   // lettering there, but nothing readable
       if (!hint && raw.map(l => l.text).join('').replace(/[^a-z]/gi, '').length >= 4) hint = {crop: cropSpine(cv, box)};
       continue;
@@ -1811,12 +1912,60 @@ function lvLog(cv, rs){
     if (!e.sure && !hint) hint = {crop: e.crop};
   }
   live.frames.push(fr);
+  lvDraw();
   lvNew.forEach(lvLookup);
   if (added) navigator.vibrate?.(60);
   lvSave();
   return {hint, added};
 }
+// in-memory only: full-size cut-outs of each picture's spines, for the closer look when searching
+const lvHi = new Map();
+const lvEntryAt = (fi, strip) => live.entries.find(e => e.refs.some(r => r[0] === fi && r[1] === strip));
+// the last picture read, with every spine outlined: green found, orange read but not found yet, grey not readable
+let lvDrawn = -1;
+function lvDraw(){
+  const fi = live.frames.length - 1, fr = live.frames[fi], c = $('lvMarks');
+  $('lvLast').hidden = $('lvKey').hidden = !fr?.thumb;
+  if (!fr?.thumb) return;
+  const go = im => {
+    c.width = im.naturalWidth; c.height = im.naturalHeight;
+    const x = c.getContext('2d'); x.drawImage(im, 0, 0);
+    x.fillStyle = 'rgba(0,0,0,.25)'; x.fillRect(0, 0, c.width, c.height);
+    for (const m of fr.marks || []){
+      if (m.kind === 'cut') continue;
+      const e = m.kind === 'spine' ? lvEntryAt(fi, m.strip) : null;
+      const col = e?.book || e?.edited ? '#5fd35f' : e ? '#ffa133' : '#bdbdbd';
+      const X = m.box.x0*c.width, Y = m.box.y0*c.height, W = (m.box.x1-m.box.x0)*c.width, H = (m.box.y1-m.box.y0)*c.height;
+      x.lineWidth = Math.max(2, c.width/180); x.strokeStyle = col; x.setLineDash(e ? [] : [6, 5]);
+      x.strokeRect(X, Y, W, H);
+    }
+  };
+  if (lvDrawn === fi && lvDraw.im) return go(lvDraw.im);
+  const im = new Image(); im.onload = () => { if (fi !== live.frames.length - 1) return; lvDraw.im = im; lvDrawn = fi; go(im); }; im.src = fr.thumb;
+}
+// is the picture good enough? too dark, letters too small, blurred or glare: say what to change
+let lvSharpMax = 0;
+function lvCoach(cv, rs, sharp, bright){
+  lvSharpMax = Math.max(sharp, lvSharpMax*.97);
+  const tips = [];
+  if (bright < 35 || (bright < 70 && rs.length < 3)) tips.push('Too dark: find more light, or use the flashlight if your phone allows it.');
+  const across = rs.map(r => Math.min(r.box.x1-r.box.x0, r.box.y1-r.box.y0)).sort((a, b) => a - b), med = across[across.length >> 1];
+  if (rs.length && med < 16) tips.push('Move closer: the lettering is too small to read well.');
+  else if (!rs.length) tips.push('No lettering found. Point at the spines and move closer.');
+  if (lvSharpMax && sharp < .45*lvSharpMax) tips.push('Blurry: hold steadier or move more slowly.');
+  if (rs.length){
+    // bright, washed-out patches on the spines: glare from a light or the flashlight
+    const s = document.createElement('canvas'); [s.width, s.height] = fit(cv.width, cv.height, 240);
+    const x = s.getContext('2d', {willReadFrequently: true}); x.drawImage(cv, 0, 0, s.width, s.height);
+    const d = x.getImageData(0, 0, s.width, s.height).data, k = s.width/cv.width; let n = 0, hot = 0;
+    for (const r of rs){ for (let y = Math.floor(r.box.y0*k); y < Math.ceil(r.box.y1*k) && y < s.height; y++) for (let X = Math.floor(r.box.x0*k); X < Math.ceil(r.box.x1*k) && X < s.width; X++){
+      const i = (y*s.width + X)*4; n++; if (d[i] > 245 && d[i+1] > 245 && d[i+2] > 245) hot++; } }
+    if (n && hot/n > .18) tips.push('Glare on the spines: tilt the phone a little.');
+  }
+  $('liveCoach').hidden = !tips.length; $('liveCoach').textContent = tips[0] || '';
+}
 function lvShow(){
+  if ($('live').open && !$('live').classList.contains('review')) lvDraw();
   const review = $('live').classList.contains('review'), L = live.entries;
   const name = e => e.book ? `<b class="lvbook">${esc(e.book.title)}</b>${e.book.author ? `<span class="note lvau">${esc(e.book.author)}</span>` : ''}` : '';
   const state = e => e.book || e.edited ? '' : e.state === 'checking' ? '<span class="note lvau">Checking…</span>' : `<span class="unsure">${e.sure ? 'No book found yet. Check the spelling.' : 'Not sure about this one. Check the spelling.'}</span>`;
@@ -1849,11 +1998,11 @@ async function lvTick(){
   if (!lvBest || s > lvBest.s) {
     [lvCv.width, lvCv.height] = fit(v.videoWidth, v.videoHeight, 1920);
     lvCv.getContext('2d').drawImage(v, 0, 0, lvCv.width, lvCv.height);
-    lvBest = {s, g, t: lvBest?.t || now};
+    lvBest = {s, g, t: lvBest?.t || now, b: g.reduce((a, v) => a + v, 0)/g.length};
   }
   // wait a moment for a sharp one, unless the view is about to slide out of reach
   if (lvBusy || now - lvBest.t < 500) return;
-  const best = lvBest; lvBest = null; lvLast = best.g; lvBusy = true;
+  const best = lvBest; lvBest = null; lvLast = best.g; lvBusy = true; lvShot = best;
   const cv = document.createElement('canvas'); cv.width = lvCv.width; cv.height = lvCv.height; cv.getContext('2d').drawImage(lvCv, 0, 0);
   const run = lvRun;
   try {
@@ -1861,6 +2010,7 @@ async function lvTick(){
     const rs = await PaddleReader.read(cv);
     if (run !== lvRun) return;
     const {hint, added} = lvLog(cv, rs);
+    lvCoach(cv, rs, lvShot?.s || 0, lvShot?.b ?? 128);
     $('liveHint').hidden = !hint?.crop; if (hint?.crop) $('liveHintImg').src = hint.crop;
     lvSay(hint ? `${added ? `Logged ${added} new. ` : ''}One needs a closer look.` : added ? `Logged ${added} new. Keep moving slowly.` : rs.length ? 'Nothing new here. Move along the shelf.' : 'No lettering found. Move closer to the spines.');
     lvShow();
@@ -1901,15 +2051,18 @@ async function lvSearch(){
     st.textContent = `Searching for ${entries.length} spines…`; $('prog').style.width = '40%';
     // readings you removed or corrected are taken out of the pictures; corrected ones are searched as typed
     const skip = new Set([...dropped, ...entries.filter(e => e.edited).flatMap(e => e.refs)].map(r => r.join('/')));
-    const M = makeMatcher();
+    const M = makeMatcher(), mfr = [];
     frames.forEach((fr, fi) => {
       const ls = fr.ls.filter(l => !skip.has(fi + '/' + l.strip));
       if (!ls.length) return;
       const f = {label: fr.label, thumb: fr.thumb, authors: new Set()};
       M.add(f, ls, true);
       f.crops = f.strips.map(g => fr.crops[g[0].strip] || ''); f.pairs = []; f.pairCrops = [];
+      f.hiSp = (lvHi.get(fi) || []).filter(sp => !skip.has(fi + '/' + sp.strip));
+      mfr.push(f);
       if (fr.thumb) shots.set(fr.label, {label: fr.label, thumb: fr.thumb});
     });
+    await secondLook(M, mfr, t => st.textContent = t);
     const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
     for (const e of entries){
       if (!e.edited || !e.text) continue;
@@ -1936,6 +2089,21 @@ $('live').addEventListener('close', lvStop);
 $('liveDone').onclick = () => { lvStop(); lvReview(true); };
 $('liveMore').onclick = () => lvStart();
 $('liveSearch').onclick = lvSearch;
+$('lvMarks').addEventListener('click', ev => {
+  // small: tap to see it big. Big: tap a spine to fix it, anywhere else to shrink it again
+  const box = $('lvLast');
+  if (!box.classList.contains('big')) { box.classList.add('big'); return; }
+  const c = $('lvMarks'), r = c.getBoundingClientRect(), x = (ev.clientX - r.left)/r.width, y = (ev.clientY - r.top)/r.height;
+  const fi = live.frames.length - 1, fr = live.frames[fi]; if (!fr) return;
+  const m = (fr.marks || []).filter(m => m.kind !== 'cut' && x >= m.box.x0 - .01 && x <= m.box.x1 + .01 && y >= m.box.y0 - .01 && y <= m.box.y1 + .01)
+    .sort((a, b) => (a.box.x1-a.box.x0)*(a.box.y1-a.box.y0) - (b.box.x1-b.box.x0)*(b.box.y1-b.box.y0))[0];
+  if (!m) { box.classList.remove('big'); return; }
+  const e = m.kind === 'spine' && lvEntryAt(fi, m.strip);
+  if (!e) { lvSay('That spine couldn’t be read. Move closer and hold still on it, or type it in on the next screen.'); return; }
+  box.classList.remove('big'); lvStop(); lvReview(true);
+  const inp = document.querySelector(`#liveList input[data-lv="${CSS.escape(e.id)}"]`);
+  if (inp) { inp.scrollIntoView({block: 'center'}); inp.focus(); inp.select(); }
+});
 $('liveList').addEventListener('input', e => {
   const x = live.entries.find(x => x.id === e.target.dataset.lv); if (!x) return;
   Object.assign(x, {text: e.target.value.trim(), edited: true, sure: true, book: null}); lvSave();

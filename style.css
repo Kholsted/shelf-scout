@@ -247,3 +247,13 @@ body.reading{overflow:hidden}
 #liveList .lvbook{grid-column:1/-1;font-weight:600}
 #liveList .lvau{grid-column:1/-1;margin:0}
 #liveList li>span:first-child{grid-column:1/-1}
+
+/* live scan: the last picture read, spines outlined */
+.lvview { position: relative; }
+.lvlast { position: absolute; right: 8px; bottom: 8px; width: 34%; border: 2px solid #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 10px rgba(0,0,0,.5); background: #000; transition: width .15s; }
+.lvlast.big { width: calc(100% - 16px); left: 8px; top: 8px; display: flex; align-items: center; justify-content: center; }
+.lvlast canvas { display: block; width: 100%; height: auto; max-height: 100%; object-fit: contain; cursor: pointer; }
+.lvkey { margin: 4px 0 0; font-size: .8rem; }
+.lvkey .k-ok { color: #2f9e44; font-weight: 700; } .lvkey .k-chk { color: #e8890c; font-weight: 700; } .lvkey .k-no { color: #8a8a8a; font-weight: 700; }
+.lvcoach { margin: 6px 0 0; padding: 6px 10px; border-radius: 8px; background: #fff3cd; color: #5c4400; font-size: .9rem; font-weight: 600; }
+#live.review .lvlast, #live.review .lvcoach, #live.review .lvkey { display: none; }

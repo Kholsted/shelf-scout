@@ -141,5 +141,34 @@ async function read(src, onStep, signal){
   return out;
 }
 
-window.PaddleReader = {load, read, get ready(){ return !!S; }};
+// contrast stretched to the full range (2nd to 98th percentile of brightness): faint or dark lettering stands out
+function stretch(c){
+  const r = canvas(c.width, c.height), x = r.getContext('2d'); x.drawImage(c, 0, 0);
+  const im = x.getImageData(0, 0, r.width, r.height), d = im.data, h = new Uint32Array(256), n = d.length/4;
+  for (let i=0; i<d.length; i+=4) h[(d[i]*.299 + d[i+1]*.587 + d[i+2]*.114) | 0]++;
+  let lo = 0, hi = 255, acc = 0;
+  for (let v=0; v<256; v++) { acc += h[v]; if (acc >= n*.02) { lo = v; break; } }
+  acc = 0; for (let v=255; v>=0; v--) { acc += h[v]; if (acc >= n*.02) { hi = v; break; } }
+  const k = 255/Math.max(16, hi - lo);
+  for (let i=0; i<d.length; i+=4) for (let j=0; j<3; j++) d[i+j] = Math.max(0, Math.min(255, (d[i+j] - lo)*k));
+  x.putImageData(im, 0, 0); return r;
+}
+// a second, closer look at one spine: cut out, enlarged so its letters are big enough to find, read as it is and
+// with the contrast stretched; the clearer reading wins. Boxes come back in the source's pixels.
+async function readCrop(src, b, signal){
+  const w = b.x1-b.x0, h = b.y1-b.y0; if (w < 4 || h < 4) return [];
+  const across = Math.min(w, h), k = Math.max(1, Math.min(4, 150/across, 1600/Math.max(w, h)));
+  const c = canvas(w*k, h*k), x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+  x.drawImage(src, b.x0, b.y0, w, h, 0, 0, c.width, c.height);
+  let best = [], bs = 0;
+  for (const img of [c, stretch(c)]){
+    if (signal?.aborted) break;
+    const boxes = await detect(img), out = [];
+    for (const bx of boxes){ const r = await readBox(img, bx); if (r && r.conf >= 50) out.push(r); }
+    const sc = out.reduce((s, r) => s + r.text.replace(/[^a-z0-9]/gi, '').length*r.conf/100, 0);
+    if (sc > bs) { bs = sc; best = out; }
+  }
+  return best.map(r => ({...r, box: {x0: b.x0 + r.box.x0/k, y0: b.y0 + r.box.y0/k, x1: b.x0 + r.box.x1/k, y1: b.y0 + r.box.y1/k}}));
+}
+window.PaddleReader = {load, read, readCrop, get ready(){ return !!S; }};
 })();

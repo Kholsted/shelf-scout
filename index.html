@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="39">
+<meta name="app-version" content="40">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#211810" media="(prefers-color-scheme: dark)">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=39">
+<link rel="stylesheet" href="style.css?v=40">
 </head>
 <body>
 <div id="update" class="update" hidden><span>A new version of Shelf Scout is ready.</span><button id="updateBtn">Update now</button></div>
@@ -130,8 +130,12 @@
 <dialog id="live" aria-label="Live scan">
   <div class="bchead"><b id="liveTitle">Point at the spines</b><button id="liveClose" class="ghost">Close</button></div>
   <div id="liveCam">
-    <div class="lvview"><video id="lvv" playsinline muted autoplay></video></div>
+    <div class="lvview"><video id="lvv" playsinline muted autoplay></video>
+      <div id="lvLast" class="lvlast" hidden><canvas id="lvMarks" aria-label="The last picture read, with each spine outlined. Tap to enlarge, then tap a spine to fix it"></canvas></div>
+    </div>
     <p id="liveMsg" aria-live="polite">Starting the camera…</p>
+    <p id="liveCoach" class="lvcoach" aria-live="polite" hidden></p>
+    <p id="lvKey" class="note lvkey" hidden><span class="k-ok">Green</span> found · <span class="k-chk">Orange</span> not found yet: tap the picture to fix · <span class="k-no">Grey</span> unreadable: move closer</p>
     <div id="liveHint" class="lvhint" hidden><img id="liveHintImg" alt="The spine that is hard to read"><span>Not sure about this one. Move in closer and hold still.</span></div>
   </div>
   <p id="liveNone" class="note" hidden></p>
@@ -147,8 +151,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
 <script src="vendor/ort.wasm.min.js?v=13"></script>
-<script src="paddle.js?v=13"></script>
-<script src="app.js?v=39"></script>
-<script src="reader.js?v=39"></script>
+<script src="paddle.js?v=40"></script>
+<script src="app.js?v=40"></script>
+<script src="reader.js?v=40"></script>
 </body>
 </html>
