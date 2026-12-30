@@ -1781,7 +1781,6 @@ async function openProfile(i){
   const fit = r.why?.length ? `<h2>Why it fits you</h2>${r.why.map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
   const seen = !r.thumb ? '' : r.box ? `<h2>Where you saw it</h2>
     <div class="where">
-      ${r.crop ? `<figure><img class="spinecrop" src="${esc(r.crop)}" alt="Close-up of the spine"><figcaption>The spine</figcaption></figure>` : ''}
       <figure><button class="spot" data-z="${i}" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</button><figcaption>${esc(r.frame)}. Tap to enlarge</figcaption></figure>
     </div>`
     : `<h2>Where you saw it</h2><p>${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
