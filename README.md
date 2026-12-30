@@ -6,6 +6,7 @@ Film the shelves at a used bookstore and find the books you'll probably like, ra
 It costs nothing to run and uses no AI:
 
 - **Spine reading:** PaddleOCR models run in your browser with ONNX Runtime Web (Tesseract.js as a backup on phones that can't run them). Your photos never leave your device.
+- **Live scan:** point the camera along a shelf and spines are logged as you go. Check and fix the list, then search it all at once.
 - **Barcode scanning:** the ZXing reader runs in your browser and reads the ISBN barcode (or a QR code with an ISBN) through your camera.
 - **Reading:** a Read tab opens your own EPUB books with epub.js and JSZip. Books are saved on your device (IndexedDB) and never uploaded.
 - **Word check:** an English word list from wordfreq, used to split run-together words ("THEFINISHER") before searching.

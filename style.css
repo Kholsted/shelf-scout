@@ -244,3 +244,21 @@ body.reading{overflow:hidden}
 .rrow button{min-height:40px;padding:0 12px;font-size:14px;background:transparent;color:var(--ink);border:1px solid var(--line)}
 .rrow button.on{background:var(--acc);color:var(--onacc);border-color:var(--acc)}
 .rrow b{min-width:48px;text-align:center}
+
+/* live scan */
+#live{border:0;border-radius:14px;padding:14px;width:min(96vw,560px);max-height:96dvh;background:var(--card);color:var(--ink)}
+.lvview{background:#000;border-radius:10px;overflow:hidden;margin-top:10px}
+#lvv{width:100%;max-height:45dvh;object-fit:contain;display:block}
+#liveMsg{margin:10px 0 4px;min-height:1.5em}
+.lvhint{display:flex;gap:10px;align-items:center;border:1px solid var(--hot);border-radius:10px;padding:8px;font-size:14px}
+.lvhint img{max-width:45%;max-height:56px;border-radius:4px}
+#liveList{list-style:none;padding:0;margin:10px 0 0;max-height:24dvh;overflow:auto}
+#live.review #liveList{max-height:64dvh}
+#liveList li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;padding:8px 0;border-top:1px solid var(--line);font-size:15px}
+#liveList img{grid-column:1/-1;max-width:100%;max-height:52px;border-radius:4px;justify-self:start}
+#liveList input{width:100%;font:16px Inter,system-ui,sans-serif;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+#liveList .unsure{color:var(--hot);font-size:13px;grid-column:1/-1}
+.lvgo{margin-top:12px}
+#liveList input{grid-column:1/-1}
+#liveList li>button{grid-column:2;min-height:36px}
+#liveList li>.unsure{grid-row:auto}
