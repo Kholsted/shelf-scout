@@ -4,9 +4,33 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const enc = encodeURIComponent;
+// Lists of results share their photos (a shelf picture can be shared by every book found in it): each photo is
+// saved once, beside the list, and the list points to it. If space still runs out, the list is saved without photos.
+const PACKED = new Set(['sf-results', 'sf-misses']);
 const store = {
-  get(k){ try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k,v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+  get(k){
+    try {
+      const v = JSON.parse(localStorage.getItem(k));
+      if (PACKED.has(k) && Array.isArray(v)) { const t = JSON.parse(localStorage.getItem(k + '#photos') || '[]');
+        for (const r of v) if (typeof r?.thumb === 'string' && r.thumb.startsWith('@')) r.thumb = t[+r.thumb.slice(1)] || ''; }
+      return v;
+    } catch { return null; }
+  },
+  set(k,v){
+    try {
+      if (PACKED.has(k) && Array.isArray(v)) {
+        const t = [], at = new Map();
+        const list = v.map(r => { if (!r?.thumb || r.thumb.length < 2000) return r;
+          if (!at.has(r.thumb)) { at.set(r.thumb, t.length); t.push(r.thumb); } return {...r, thumb: '@' + at.get(r.thumb)}; });
+        localStorage.removeItem(k + '#photos');
+        try { localStorage.setItem(k + '#photos', JSON.stringify(t)); } catch { list.forEach(r => { if (r?.thumb?.startsWith?.('@')) r.thumb = ''; }); }
+        try { localStorage.setItem(k, JSON.stringify(list)); }
+        catch { localStorage.setItem(k, JSON.stringify(list.map(r => ({...r, thumb: '', crop: ''})))); }
+        return true;
+      }
+      localStorage.setItem(k, JSON.stringify(v)); return true;
+    } catch { return false; }
+  }
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -1183,8 +1207,9 @@ $('scan').onclick = async () => {
     if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
     const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
     st.textContent = 'Pulling frames from your video…';
-    const fr = await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
+    const fr = panoNext ? [panoNext] : await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
       p => { st.textContent = `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
+    if (panoNext) { const f = panoNext; panoNext = null; const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; }
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
     st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
@@ -2091,7 +2116,6 @@ async function lvSearch(){
     st.innerHTML = '<span class="err">Couldn’t finish the search. Your live list is saved: tap Scan a shelf, then Search again.</span>';
   } finally { lvSearching = false; }
 }
-$('liveOpen').onclick = () => { $('live').showModal(); lvStart(); };
 $('liveClose').onclick = () => $('live').close();
 $('live').addEventListener('close', lvStop);
 $('liveDone').onclick = () => { lvStop(); lvReview(true); };
@@ -2122,6 +2146,174 @@ $('liveList').addEventListener('click', e => {
   live.entries = live.entries.filter(x => x.id !== id); lvSave(); lvShow();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && lvStream) { lvStop(); lvReview(true); } });
+
+// ---------- shelf picture (panorama) ----------
+// While the phone pans along a shelf, each moment's view is lined up with the last by how its columns of
+// light and dark shift (spines make strong upright edges), and the sharpest middle slice of each new stretch is
+// pasted into one long picture. Every spine then appears once, read once, instead of in many overlapping pictures.
+const PN_H = 1280, PN_MAXPX = 15e6, PN_MW = 240;
+let pnStream = null, pnTimer = 0, pnRun = 0, P = null;
+const pnSay = t => $('pnMsg').textContent = t;
+const pnSmall = document.createElement('canvas');
+// a small grey copy of the view: its column and row edge profiles, and how sharp it is
+function pnLook(v){
+  const W = PN_MW, H = Math.max(8, Math.round(PN_MW*v.videoHeight/v.videoWidth));
+  pnSmall.width = W; pnSmall.height = H;
+  const x = pnSmall.getContext('2d', {willReadFrequently: true}); x.drawImage(v, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, g = new Float32Array(W*H);
+  for (let i = 0; i < W*H; i++) g[i] = d[i*4]*.299 + d[i*4+1]*.587 + d[i*4+2]*.114;
+  const col = new Float32Array(W), row = new Float32Array(H); let sharp = 0, bright = 0;
+  const y0 = Math.round(H*.05), y1 = Math.round(H*.95);
+  for (let y = 0; y < H - 1; y++) for (let i = y*W, e = i + W - 1; i < e; i++){
+    const gx = Math.abs(g[i+1] - g[i]), gy = Math.abs(g[i+W] - g[i]);
+    if (y >= y0 && y < y1) col[i - y*W] += gx;
+    row[y] += gy; sharp += gx*gx + gy*gy; bright += g[i];
+  }
+  return {col: pnNorm(col), row: pnNorm(row), sharp: sharp/(W*H), bright: bright/(W*H), W, H};
+}
+function pnNorm(a){
+  let m = 0; for (const v of a) m += v; m /= a.length;
+  let sd = 0; for (const v of a) sd += (v - m)**2; sd = Math.sqrt(sd/a.length) || 1;
+  return a.map(v => (v - m)/sd);
+}
+// how far b is shifted from a (b[i] matches a[i + d]); with how well they match (-1..1)
+function pnShift(a, b, R, minOv){
+  let best = 0, bs = -2; const sc = new Map();
+  for (let d = -R; d <= R; d++){
+    let s = 0, n = 0;
+    for (let i = Math.max(0, -d), e = Math.min(b.length, a.length - d); i < e; i++) { s += b[i]*a[i + d]; n++; }
+    if (n < minOv) continue;
+    const v = s/n; sc.set(d, v); if (v > bs) { bs = v; best = d; }
+  }
+  // a fraction of a step, from the scores either side
+  const l = sc.get(best - 1), r = sc.get(best + 1); let f = 0;
+  if (l != null && r != null) { const den = l - 2*bs + r; if (den < 0) f = Math.max(-.5, Math.min(.5, .5*(l - r)/den)); }
+  return {d: best + f, score: bs};
+}
+function pnReset(){
+  P = {bands: [], ref: null, X: 0, Y: 0, dir: 0, cov: null, cand: null, first: null, lost: 0, last: 0, k: 1, VW: 0, VH: 0, full: false, moved: 0};
+  $('pnDone').disabled = true; $('pnStrip').hidden = true; $('pnCoach').hidden = true;
+}
+// copy of the whole view at the size it will have in the shelf picture
+function pnGrab(v){ const c = document.createElement('canvas'); c.width = Math.round(P.VW*P.k); c.height = Math.round(P.VH*P.k); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); return c; }
+// paste columns [a, b) of the shelf (in the camera's pixels) from a kept view
+function pnPaste(f, a, b){
+  const k = P.k, sx = Math.max(0, (a - f.X)*k), ex = Math.min(f.c.width, (b - f.X)*k);
+  if (ex - sx < 2) return;
+  const c = document.createElement('canvas'); c.width = Math.round(ex - sx); c.height = f.c.height;
+  c.getContext('2d').drawImage(f.c, sx, 0, c.width, c.height, 0, 0, c.width, c.height);
+  P.bands.push({c, x: f.X*k + sx, y: f.Y*k});
+  pnPreview();
+}
+function pnBounds(){
+  const x0 = Math.min(...P.bands.map(b => b.x)), x1 = Math.max(...P.bands.map(b => b.x + b.c.width));
+  const y0 = Math.min(...P.bands.map(b => b.y)), y1 = Math.max(...P.bands.map(b => b.y + b.c.height));
+  return {x0, x1, y0, y1};
+}
+function pnPreview(){
+  if (!P.bands.length) return;
+  const B = pnBounds(), h = 192, s = h/(B.y1 - B.y0), c = $('pnPrev');
+  c.width = Math.max(1, Math.round((B.x1 - B.x0)*s)); c.height = h;
+  const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, c.width, c.height);
+  for (const b of P.bands) x.drawImage(b.c, (b.x - B.x0)*s, (b.y - B.y0)*s, b.c.width*s, b.c.height*s);
+  $('pnStrip').hidden = false;
+  const st = $('pnStrip'); st.scrollLeft = P.dir < 0 ? 0 : st.scrollWidth;
+  $('pnDone').disabled = false;
+  if ((B.x1 - B.x0)*(B.y1 - B.y0) > PN_MAXPX) { P.full = true; pnSay('That\u2019s as long as one shelf picture can be. Tap Read the shelf, then scan the rest.'); }
+}
+function pnTick(){
+  const v = $('pnv');
+  if (!pnStream || v.readyState < 2 || !v.videoWidth || P.full) return;
+  if (!P.VW) { P.VW = v.videoWidth; P.VH = v.videoHeight; P.k = Math.min(1, PN_H/P.VH); }
+  const L = pnLook(v), m = P.VW/L.W, W = P.VW;
+  // tips: too dark, or blurred
+  P.sharpMax = Math.max(L.sharp, (P.sharpMax || 0)*.995);
+  const tip = L.bright < 35 ? 'Too dark: find more light.' : P.sharpMax && L.sharp < .35*P.sharpMax ? 'Blurry: move more slowly and steadily.' : '';
+  $('pnCoach').hidden = !tip; $('pnCoach').textContent = tip;
+  if (!P.ref) { P.ref = {L, X: 0, Y: 0}; P.first = {c: pnGrab(v), X: 0, Y: 0, s: L.sharp}; pnSay('Now move slowly sideways along the shelf.'); return; }
+  // where this view sits, from the last key view: sideways first, then up and down
+  const sx = pnShift(P.ref.L.col, L.col, Math.round(L.W*.45), Math.round(L.W*.35));
+  const sy = pnShift(P.ref.L.row, L.row, Math.round(L.H*.12), Math.round(L.H*.7));
+  if (sx.score < .45) {
+    if (++P.lost > 4) pnSay('Lost my place. Move back a little to where you were, then go more slowly.');
+    return;
+  }
+  P.lost = 0;
+  const X = P.ref.X + sx.d*m, Y = P.ref.Y + sy.d*m;
+  if (Math.abs(X - P.last) > W*.22) pnSay('Slow down a little so the picture stays sharp.');
+  P.last = X;
+  // a new key view once this one has moved well on, so small errors don't add up frame by frame
+  if (Math.abs(sx.d) > L.W*.2) P.ref = {L, X, Y};
+  if (!P.dir) {
+    if (Math.abs(X) < W*.12) { if (L.sharp > P.first.s) P.first = {c: pnGrab(v), X, Y, s: L.sharp}; return; }
+    P.dir = Math.sign(X);
+    // the far end of the first view: its whole outer side, up to its middle
+    const f = P.first;
+    if (P.dir > 0) { pnPaste(f, f.X, f.X + W*.65); P.cov = f.X + W*.65; }
+    else { pnPaste(f, f.X + W*.35, f.X + W); P.cov = f.X + W*.35; }
+    pnSay('Good. Keep going steadily to the end of the shelf.');
+  }
+  P.moved = Math.max(P.moved, (X - P.first.X)*P.dir);
+  // this view's middle (35% to 65% across); keep the sharpest view that can carry on from the part already pasted
+  const lo = X + W*.35, hi = X + W*.65, f = {X, Y, s: L.sharp};
+  const joins = P.dir > 0 ? lo <= P.cov - W*.02 && hi > P.cov : hi >= P.cov + W*.02 && lo < P.cov;
+  if (joins && (!P.cand || L.sharp > P.cand.s)) { f.c = pnGrab(v); P.cand = f; }
+  // about to lose touch with the pasted part (or a good stretch is waiting): paste the sharpest one
+  const gap = P.dir > 0 ? lo > P.cov - W*.05 : hi < P.cov + W*.05;
+  const ready = P.cand && (P.dir > 0 ? P.cand.X + W*.65 - P.cov : P.cov - (P.cand.X + W*.35)) > W*.25;
+  if (P.cand && (gap || ready)) {
+    const c = P.cand; P.cand = null;
+    if (P.dir > 0) { pnPaste(c, P.cov - W*.02, c.X + W*.65); P.cov = c.X + W*.65; }
+    else { pnPaste(c, c.X + W*.35, P.cov + W*.02); P.cov = c.X + W*.35; }
+  }
+  P.lastView = {X, Y, s: L.sharp, v};
+}
+async function pnStart(){
+  pnStop(); pnReset(); const run = ++pnRun;
+  if (!navigator.mediaDevices?.getUserMedia) { pnSay('This browser can\u2019t use the camera here. Open the page in Safari or Chrome.'); return; }
+  pnSay('Starting the camera…');
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
+    if (run !== pnRun || !$('pano').open) { s.getTracks().forEach(t => t.stop()); return; }
+    pnStream = s; const v = $('pnv'); v.srcObject = s; await v.play().catch(() => {});
+    pnSay('Point at the first books on the shelf.');
+    pnTimer = setInterval(pnTick, 90);
+  } catch { pnSay('Couldn\u2019t start the camera. Allow camera access for this site, or use Other ways to add books.'); }
+}
+function pnStop(){
+  clearInterval(pnTimer); pnTimer = 0; pnRun++;
+  pnStream?.getTracks().forEach(t => t.stop()); pnStream = null; $('pnv').srcObject = null;
+}
+// the far end: the last view's outer side, then the whole shelf picture as one canvas
+function pnFinish(){
+  const lv = P.lastView, W = P.VW;
+  if (lv && P.dir && P.bands.length) {
+    const c = {X: lv.X, Y: lv.Y, c: null};
+    try { c.c = pnGrab(lv.v); } catch {}
+    if (c.c) { if (P.dir > 0) pnPaste(c, P.cov - W*.02, c.X + W); else pnPaste(c, c.X, P.cov + W*.02); }
+  }
+  if (!P.bands.length && P.first) pnPaste(P.first, P.first.X, P.first.X + W);
+  if (!P.bands.length) return null;
+  const B = pnBounds(), c = document.createElement('canvas');
+  c.width = Math.round(B.x1 - B.x0); c.height = Math.round(B.y1 - B.y0);
+  const x = c.getContext('2d'); x.fillStyle = '#1b1b1b'; x.fillRect(0, 0, c.width, c.height);
+  for (const b of P.bands) x.drawImage(b.c, Math.round(b.x - B.x0), Math.round(b.y - B.y0));
+  return c;
+}
+let panoNext = null;
+$('liveOpen').onclick = () => { $('pano').showModal(); pnStart(); };
+$('pnClose').onclick = () => $('pano').close();
+$('pano').addEventListener('close', pnStop);
+$('pnAgain').onclick = () => pnStart();
+$('pnOld').onclick = () => { $('pano').close(); $('live').showModal(); lvStart(); };
+$('pnDone').onclick = () => {
+  const c = pnFinish(); pnStop();
+  if (!c) { pnSay('Nothing captured yet. Point at the shelf and move slowly sideways.'); return; }
+  const t = document.createElement('canvas'); [t.width, t.height] = fit(c.width, c.height, 2400); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  panoNext = {label: 'your shelf picture', thumb: t.toDataURL('image/jpeg', .75), canvas: c};
+  $('pano').close();
+  $('scan').disabled = false; $('scan').onclick();
+};
 
 // ---------- update check ----------
 // phones keep the page for a while; look for a newer version and offer to load it

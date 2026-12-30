@@ -4,14 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="41">
+<meta name="app-version" content="42">
 <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#211810" media="(prefers-color-scheme: dark)">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=41">
+<link rel="stylesheet" href="style.css?v=42">
 </head>
 <body>
 <div id="update" class="update" hidden><span>A new version of Shelf Scout is ready.</span><button id="updateBtn">Update now</button></div>
@@ -127,6 +127,16 @@
   <label class="bcfile">No camera? <u>Take a photo of the barcode</u><input type="file" id="bcFile" accept="image/*" capture="environment" class="vh"></label>
   <ul id="bcList"></ul>
 </dialog>
+<dialog id="pano" aria-label="Scan a shelf">
+  <div class="bchead"><b id="pnTitle">Film along the shelf</b><button id="pnClose" class="ghost">Close</button></div>
+  <div class="lvview"><video id="pnv" playsinline muted autoplay></video></div>
+  <p id="pnMsg" aria-live="polite">Starting the camera…</p>
+  <p id="pnCoach" class="lvcoach" aria-live="polite" hidden></p>
+  <div class="pnstrip" id="pnStrip" hidden><canvas id="pnPrev" aria-label="The shelf picture so far"></canvas></div>
+  <p class="note pntip">Hold the phone upright with the spines filling the screen top to bottom. Start at one end and move slowly sideways to the other.</p>
+  <div class="go lvgo"><button id="pnAgain" class="ghost">Start over</button><button id="pnDone" disabled>Read the shelf</button></div>
+  <p class="note pnold">Prefer the list as you go? <button class="link" id="pnOld">Use the older live scan</button></p>
+</dialog>
 <dialog id="live" aria-label="Live scan">
   <div class="bchead"><b id="liveTitle">Point at the spines</b><button id="liveClose" class="ghost">Close</button></div>
   <div id="liveCam">
@@ -151,8 +161,8 @@
 <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
 <script src="vendor/ort.wasm.min.js?v=13"></script>
-<script src="paddle.js?v=40"></script>
-<script src="app.js?v=41"></script>
+<script src="paddle.js?v=42"></script>
+<script src="app.js?v=42"></script>
 <script src="reader.js?v=40"></script>
 </body>
 </html>

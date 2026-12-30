@@ -189,9 +189,16 @@ dialog::backdrop{background:#000c}
 footer{padding-bottom:28px!important}
 
 /* ---------- barcode and live scan ---------- */
-#bc,#live{border:0;border-radius:16px;padding:18px;background:var(--card);color:var(--ink)}
+#pano[open]{display:flex;flex-direction:column;overflow:auto}
+#pano>*{flex:none}
+#pano .lvview video{max-height:46dvh}
+#pnMsg{margin:10px 0 4px;min-height:1.5em}
+.pnstrip{margin:6px 0 4px;overflow-x:auto;background:#111;border-radius:8px}
+.pnstrip canvas{display:block;height:96px;width:auto}
+.pntip,.pnold{font-size:.85rem;margin:6px 0}
+#bc,#live,#pano{border:0;border-radius:16px;padding:18px;background:var(--card);color:var(--ink)}
 #bc{width:min(94vw,520px)}
-#live{width:min(96vw,560px);max-height:96dvh}
+#live,#pano{width:min(96vw,560px);max-height:96dvh}
 .bchead{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:12px}
 .bcview{position:relative;border-radius:10px;overflow:hidden;background:#000;aspect-ratio:4/3}
 #bcv{width:100%;height:100%;object-fit:cover;display:block}
@@ -207,7 +214,7 @@ footer{padding-bottom:28px!important}
 #bcList li{padding:12px 0;border-top:1px solid var(--line)}
 #bcList .pct{color:var(--acc);font-weight:700}
 .lvview{background:#000;border-radius:10px;overflow:hidden}
-#lvv{width:100%;max-height:45dvh;object-fit:contain;display:block}
+#lvv,#pnv{width:100%;max-height:45dvh;object-fit:contain;display:block}
 .lvhint{display:flex;flex-direction:column;gap:6px;align-items:flex-start;background:var(--tint);border-radius:10px;padding:12px}
 .lvhint img{max-width:100%;max-height:64px;border-radius:4px}
 #liveList li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 8px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}

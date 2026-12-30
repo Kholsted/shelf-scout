@@ -128,9 +128,35 @@ async function readBox(src, bx){
   return {text, conf: ps/n*100, box: bx, vertical, flipped};
 }
 
+// a very long picture (a stitched shelf): found in overlapping sections, each small enough to need no shrinking.
+// A box touching a section's inner edge is cut off there, so it's taken from the neighbouring section instead.
+async function detectLong(src, onStep){
+  const wide = src.width >= src.height, L = wide ? src.width : src.height, S = wide ? src.height : src.width;
+  const T = Math.round(Math.max(S, Math.min(DET_MAX, 1.25*S))), step = Math.round(T*.7);
+  const starts = []; for (let a = 0; ; a += step) { if (a + T >= L) { starts.push(Math.max(0, L - T)); break; } starts.push(a); }
+  const all = [];
+  for (const [ti, a] of starts.entries()){
+    const c = wide ? canvas(T, S) : canvas(S, T);
+    c.getContext('2d').drawImage(src, wide ? a : 0, wide ? 0 : a, c.width, c.height, 0, 0, c.width, c.height);
+    for (const b of await detect(c)){
+      const lo = wide ? b.x0 : b.y0, hi = wide ? b.x1 : b.y1;
+      const cut = (a > 0 && lo <= 2) || (a + T < L && hi >= T - 2);
+      const g = wide ? {x0: b.x0 + a, y0: b.y0, x1: b.x1 + a, y1: b.y1} : {x0: b.x0, y0: b.y0 + a, x1: b.x1, y1: b.y1 + a};
+      all.push({b: g, cut, mid: Math.abs((lo + hi)/2 - T/2)});
+    }
+    onStep?.(.25*(ti+1)/starts.length);
+  }
+  // the same text found in two sections: keep the one nearer its section's middle
+  const area = b => Math.max(0, b.x1-b.x0)*Math.max(0, b.y1-b.y0);
+  const inter = (p, q) => area({x0: Math.max(p.x0,q.x0), y0: Math.max(p.y0,q.y0), x1: Math.min(p.x1,q.x1), y1: Math.min(p.y1,q.y1)});
+  const keep = all.filter(o => !o.cut).sort((p, q) => p.mid - q.mid), out = [];
+  for (const o of keep) if (!out.some(k => inter(k, o.b) > .5*Math.min(area(k), area(o.b)))) out.push(o.b);
+  return out;
+}
 // read a whole photo: [{text, conf, box, vertical}], with onStep(0..1) as it goes
 async function read(src, onStep, signal){
-  const boxes = await detect(src);
+  const long = Math.max(src.width, src.height) > DET_MAX*1.3 && Math.max(src.width, src.height) > 2.2*Math.min(src.width, src.height);
+  const boxes = long ? await detectLong(src, onStep) : await detect(src);
   onStep?.(.25);
   const out = [];
   for (let i=0; i<boxes.length; i++){
