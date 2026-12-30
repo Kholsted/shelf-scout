@@ -1284,7 +1284,8 @@ function render(){
   const v = visible(), read = results.filter(isRead);
   shelfCar();
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
-  const row = r => `<article class="book"><a href="#book-${results.indexOf(r)}">${coverImg(r)}
+  let ri = 0;
+  const row = r => `<article class="book" style="--i:${Math.min(ri++, 12)}"><a href="#book-${results.indexOf(r)}">${coverImg(r)}
       <span class="binfo"><h3>${esc(r.title)}</h3><span class="au">${esc(r.author || 'Unknown author')}</span>${isRead(r) && r.lib.r ? `<span class="stars" role="img" aria-label="You gave it ${r.lib.r} stars">${stars(r.lib.r)}</span>` : ''}</span>
       <span class="score"><b>${r.score}</b> match</span></a></article>`;
   const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' (want to read)' : ''}</button>`;
@@ -1326,16 +1327,31 @@ function shelfCar(){
   const key = [...shots.values()].map(s => s.books.map(i => results[i].key + results[i].score).join()).join('|') + hot;
   if (key === carKey) return;   // unchanged: keep the scroll position
   carKey = key;
+  let n = 0;
   const b = (r, i) => { const x = r.box, on = !isRead(r) && r.score >= HOT;
-    return `<a class="hl${on ? ' hot' : ''}${isRead(r) ? ' rd' : ''}" href="#book-${i}" style="left:${(x.x0*100).toFixed(2)}%;top:${(x.y0*100).toFixed(2)}%;width:${((x.x1-x.x0)*100).toFixed(2)}%;height:${((x.y1-x.y0)*100).toFixed(2)}%" aria-label="${esc(`${r.title}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">${on ? `<b>${r.score}%</b>` : ''}</a>`; };
+    return `<a class="hl${on ? ' hot' : ''}${isRead(r) ? ' rd' : ''}" href="#book-${i}" style="--i:${on ? n++ : 0};left:${(x.x0*100).toFixed(2)}%;top:${(x.y0*100).toFixed(2)}%;width:${((x.x1-x.x0)*100).toFixed(2)}%;height:${((x.y1-x.y0)*100).toFixed(2)}%" aria-label="${esc(`${r.title}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">${on ? `<b>${r.score}%</b>` : ''}</a>`; };
   el.innerHTML = `<p class="note carnote">${hot ? `<b>${hot}</b> book${hot === 1 ? '' : 's'} here match${hot === 1 ? 'es' : ''} you ${HOT}% or more, lit up below.` : `Nothing here matches you ${HOT}% or more. Every book found is outlined.`} Scroll along the shelf and tap a book to see it.</p>
     <div class="car" tabindex="0" aria-label="Your shelf, scrolling sideways">${[...shots].map(([t, s]) =>
       `<figure class="carf"><img src="${esc(t)}" alt="${esc(s.label)}" draggable="false">${s.books.map(i => b(results[i], i)).join('')}</figure>`).join('')}</div>`;
   el.hidden = false;
-  // start at the first lit-up book
-  const first = el.querySelector('.hl.hot'), car = el.querySelector('.car'), img = el.querySelector('.carf img');
-  const go = () => { if (first) car.scrollLeft = Math.max(0, first.offsetLeft + first.parentElement.offsetLeft - car.clientWidth/2 + first.offsetWidth/2); };
-  if (img && !img.complete) img.addEventListener('load', go, {once: true}); else go();
+  // the shelf glides in from its start to the best match, like a camera sweeping along it; the matches light up
+  // one after another as it goes (or, with reduced motion, it simply opens at the best match)
+  const car = el.querySelector('.car'), img = el.querySelector('.carf img');
+  const best = results.map((r, i) => [r, i]).filter(([r]) => r.box && r.thumb && !isRead(r) && r.score >= HOT).sort((a, z) => z[0].score - a[0].score)[0];
+  const target = best ? el.querySelector(`.hl[href="#book-${best[1]}"]`) : null;
+  const go = () => {
+    const to = target ? Math.max(0, target.offsetLeft + target.parentElement.offsetLeft - car.clientWidth/2 + target.offsetWidth/2) : 0;
+    el.classList.add('lit');
+    if (smooth === 'auto' || to < 8) { car.scrollLeft = to; return; }
+    car.scrollLeft = 0; const t0 = performance.now(), dur = Math.min(2600, 900 + to*1.1);
+    let stop = false; const halt = () => { stop = true; };
+    car.addEventListener('pointerdown', halt, {once: true}); car.addEventListener('wheel', halt, {once: true, passive: true});
+    const ease = t => t < .5 ? 4*t*t*t : 1 - (-2*t + 2)**3/2;
+    const step = now => { if (stop) return; const t = Math.min(1, (now - t0)/dur); car.scrollLeft = to*ease(t); if (t < 1) requestAnimationFrame(step); };
+    setTimeout(() => requestAnimationFrame(step), 350);
+  };
+  el.classList.remove('lit');
+  if (img && !img.complete) img.addEventListener('load', go, {once: true}); else requestAnimationFrame(go);
 }
 $('filter').onchange = e => { tab = e.target.value; render(); };
 $('clear').onclick = () => {

@@ -94,6 +94,24 @@ label.row{display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wra
 .hl.rd{border-color:rgba(255,255,255,.3)}
 .hl.hot{border:3px solid #7ee35f;background:rgba(126,227,95,.14);box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 14px rgba(126,227,95,.75);backdrop-filter:brightness(1.6) saturate(1.25);-webkit-backdrop-filter:brightness(1.6) saturate(1.25)}
 .hl b{position:absolute;left:50%;top:4px;transform:translateX(-50%);padding:2px 6px;border-radius:999px;background:#7ee35f;color:#10240a;font-size:.8rem;font-weight:800;white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,.5)}
+/* motion: the shelf dims as the lights come on, matches pop in one by one and keep breathing, rows rise in */
+@media (prefers-reduced-motion: no-preference){
+  .shelfcar.lit .carf img{animation:dimdown 1.1s ease-out both}
+  .shelfcar .hl{opacity:0}
+  .shelfcar.lit .hl{animation:hlin .45s ease-out both;animation-delay:calc(.5s + var(--i,0)*.06s)}
+  .shelfcar.lit .hl.hot{animation:hotin .6s cubic-bezier(.2,1.4,.4,1) both,glow 2.6s ease-in-out infinite;animation-delay:calc(.6s + var(--i,0)*.22s),calc(1.4s + var(--i,0)*.22s)}
+  .shelfcar.lit .hl.hot b{animation:badge .5s cubic-bezier(.2,1.6,.4,1) both;animation-delay:calc(.8s + var(--i,0)*.22s)}
+  .hl{transition:transform .15s ease}
+  .hl:active{transform:scale(.96)}
+  .carnote{animation:rise .5s ease-out both}
+  #list .book{animation:rise .45s ease-out both;animation-delay:calc(var(--i,0)*.05s)}
+}
+@keyframes dimdown{from{filter:brightness(1) saturate(1)}to{filter:brightness(.62) saturate(.8)}}
+@keyframes hlin{from{opacity:0}to{opacity:1}}
+@keyframes hotin{0%{opacity:0;transform:scale(.7)}100%{opacity:1;transform:scale(1)}}
+@keyframes glow{0%,100%{box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 10px rgba(126,227,95,.55)}50%{box-shadow:0 0 0 2px rgba(0,0,0,.45),0 0 22px rgba(126,227,95,.95)}}
+@keyframes badge{0%{opacity:0;transform:translate(-50%,6px) scale(.4)}100%{opacity:1;transform:translateX(-50%) scale(1)}}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
 .book{border-bottom:1px solid var(--line)}
 .book>a{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:84px;padding:12px 0;color:inherit;font-weight:400;text-decoration:none}
 .book>a>.binfo{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
