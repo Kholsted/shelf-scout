@@ -10,10 +10,7 @@ const store = {
 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-// header spines
-const cols = getComputedStyle(document.documentElement).getPropertyValue('--spines').split(',').map(c => c.trim()).filter(Boolean);
-$('spines').innerHTML = Array.from({length:34}, (_,i) =>
-  `<i style="height:${30+((i*37)%26)}px;background:${cols[(i*5)%cols.length]};opacity:${.55+((i*13)%5)/10}"></i>`).join('');
+const smooth = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
 
 // ---------- text helpers ----------
 // printed on spines but never part of a title: ignored when checking how much of a spine a title explains
@@ -180,6 +177,8 @@ function parseCsv(file){
 let addingLib = false;
 function showLib(){
   favVer++;
+  $('libLine').textContent = library?.length ? `${library.length} books from Goodreads` : 'No Goodreads library yet';
+  $('libDo').textContent = library?.length ? 'Update' : 'Add';
   document.querySelector('.libin').hidden = !!library?.length && !addingLib;
   if (!library?.length) { $('lib').innerHTML = ''; return; }
   const read = library.filter(b => b.s==='read'), rated = read.filter(b => b.r), want = library.filter(b => b.s==='to-read');
@@ -1074,6 +1073,7 @@ $('stop').onclick = () => ctl?.abort();
 $('scan').onclick = async () => {
   ctl = new AbortController(); const signal = ctl.signal;
   $('scan').disabled = true; $('stop').hidden = false; $('status').hidden = false;
+  $('status').scrollIntoView({behavior: smooth, block: 'center'});
   const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; shots.clear(); prog.style.width = '0';
   const setP = f => prog.style.width = Math.round(f*100) + '%';
   try {
@@ -1114,7 +1114,7 @@ $('scan').onclick = async () => {
     if (signal.aborted) throw {code:'cancelled'};
     const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
     misses = miss || []; store.set('sf-misses', misses);
-    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also paste the text your phone finds in the photo, or type titles in below.');
+    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in, or paste the text your phone finds in the photo, under Other ways to add books.');
     spotted = authors;
     store.set('sf-spotted', spotted);
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score); tab = 'new';
@@ -1122,7 +1122,7 @@ $('scan').onclick = async () => {
     setP(1);
     const nRead = results.filter(isRead).length;
     st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
-    render(); $('results').scrollIntoView({behavior:'smooth'});
+    render(); $('results').scrollIntoView({behavior: smooth});
   } catch (e) {
     if (e?.code === 'cancelled') st.textContent = 'Stopped.';
     else { st.innerHTML = `<span class="err">${esc(e.message || 'Something went wrong.')}</span>`; if (results.length) render(); }
@@ -1139,24 +1139,15 @@ const stars = n => '★'.repeat(n);
 const isRead = r => r.lib?.s === 'read';
 function visible(){ return results.filter(r => !isRead(r)); }
 function render(){
-  if (!results.length && !spotted.length && !misses.length) { $('results').hidden = true; return; }
-  $('results').hidden = false;
-  const v = visible(), read = results.filter(isRead), strong = v.filter(r => r.score>=65).length;
-  $('rtitle').textContent = v.length ? (strong ? `${strong} strong match${strong>1?'es':''} on these shelves` : `${v.length} book${v.length>1?'s':''} new to you on these shelves`) : read.length ? 'Only books you\'ve read here' : 'No titles read, but these authors are here';
-  const row = r => {
-    const i = results.indexOf(r), tags = [];
-    if (r.lib?.s==='to-read') tags.push('<span class="tag t-want">On your want-to-read list</span>');
-    if (r.lib?.s==='read') tags.push(`<span class="tag t-read">You read this${r.lib.r ? ' · '+stars(r.lib.r) : ''}</span>`);
-    (r.hits||[]).slice(0,2).forEach(h => tags.push(`<span class="tag t-low">${esc(h)}</span>`));
-    const img = r.cover ? coverUrl(r.cover) : r.thumb;
-    return `<article class="book${r.score>=80?' top':''}">
-      <a href="#book-${i}"><img class="${r.cover?'cv':''}" src="${esc(img)}" alt="" loading="lazy"${r.cover && r.thumb ? ` data-alt="${esc(r.thumb)}"` : ''} onerror="if(this.dataset.alt){this.src=this.dataset.alt;this.removeAttribute('data-alt')}else{this.style.visibility='hidden'}"></a>
-      <div><h3><a href="#book-${i}">${esc(r.title)}</a></h3><div class="au">${esc(r.author || 'Unknown author')}${r.year ? ' · ' + r.year : ''}</div>
-        <div class="tags">${tags.join('')}</div>${r.why?.length ? `<p class="why">${esc(r.why.join('. '))}.</p>` : ''}</div>
-      <div class="score"><b>${r.score}</b><span>match · ${r.thumb ? `<a href="#" data-z="${i}">seen at ${esc(r.frame)}</a>` : esc(r.frame || 'typed in')}</span></div>
-    </article>`;
-  };
-  const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' · want to read' : ''}</button>`;
+  const none = !results.length && !spotted.length && !misses.length;
+  document.body.classList.toggle('has-results', !none); $('results').hidden = none;
+  if (none) return;
+  const v = visible(), read = results.filter(isRead);
+  $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
+  const row = r => `<article class="book"><a href="#book-${results.indexOf(r)}">
+      <span><h3>${esc(r.title)}</h3><span class="au">${esc(r.author || 'Unknown author')}</span>${isRead(r) && r.lib.r ? `<span class="stars" role="img" aria-label="You gave it ${r.lib.r} stars">${stars(r.lib.r)}</span>` : ''}</span>
+      <span class="score"><b>${r.score}</b> match</span></a></article>`;
+  const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' (want to read)' : ''}</button>`;
   const authors = `<section class="authors">
     <p class="note">Bookstores shelve by author, so check the spines near these names. These are their books you haven't read that best fit your taste. Tap one to add it to your list and see its profile.</p>
     ${spotted.map((a, ai) => `<div class="auth"><b class="n">${esc(a.name)}</b>
@@ -1167,28 +1158,29 @@ function render(){
     .filter(([k, , n]) => n || k === 'new');
   if (!tabs.some(([k, , n]) => k === tab && (n || k === 'new'))) tab = 'new';
   if (tab === 'new' && !v.length) tab = (tabs.find(([, , n]) => n) || ['new'])[0];
-  $('tabs').innerHTML = tabs.map(([k, label, n]) => `<button type="button" role="tab" aria-selected="${k === tab}" class="tab${k === tab ? ' on' : ''}" data-tab="${k}">${label}<span class="cnt">${n}</span></button>`).join('');
+  $('filter').innerHTML = tabs.map(([k, label, n]) => `<option value="${k}"${k === tab ? ' selected' : ''}>${label} (${n})</option>`).join('');
+  $('rsort').textContent = tab === 'authors' ? 'Check the shelf near these' : tab === 'miss' ? 'Couldn\'t be matched' : 'Best matches first';
   const empty = msg => `<p class="note empty">${msg}</p>`;
   $('list').innerHTML =
     tab === 'want' ? want.map(row).join('') :
     tab === 'read' ? `<p class="note">Books on these shelves that you've already read, with your rating.</p>` + read.map(row).join('') :
     tab === 'authors' ? authors :
-    tab === 'miss' ? `<p class="note">Spines the scan could read some text on, but couldn't match to a book. Tap <b>Look it up</b> to search that text, or fix it first in the box above.</p>` +
+    tab === 'miss' ? `<p class="note">Spines the scan could read some text on, but couldn't match to a book. Tap <b>Look it up</b> to search that text, or fix the spelling first under <b>Other ways to add books</b>.</p>` +
       misses.map((m, mi) => `<article class="miss">
         ${m.crop ? `<img src="${esc(m.crop)}" alt="Close-up of the spine" data-m="${mi}">` : ''}
         <div><div class="note" style="margin:0">Read as</div><b class="readas">${esc(m.text)}</b>
           <div class="note" style="margin-top:4px"><a href="#" data-m="${mi}">See it in ${esc(m.frame)}</a></div>
           <button class="ghost" data-look="${mi}">Look it up</button></div>
       </article>`).join('') :
-    (v.length ? v.map(row).join('') : empty('Nothing new to you was recognised on these shelves. Check the other tabs, or type in a title above.'));
+    (v.length ? v.map(row).join('') : empty('Nothing new to you was recognised on these shelves. Check the other tabs, or type in a title under Other ways to add books.'));
 }
-$('tabs').addEventListener('click', e => { const b = e.target.closest('[data-tab]'); if (!b) return; tab = b.dataset.tab; render(); });
+$('filter').onchange = e => { tab = e.target.value; render(); };
 $('clear').onclick = () => {
   results = []; store.set('sf-results', []); spotted = []; store.set('sf-spotted', []); misses = []; store.set('sf-misses', []); $('pasteMsg').textContent = '';
   media = []; $('vid').value = ''; $('vidName').textContent = 'or drop them here';
   $('strip').innerHTML = ''; $('statusText').textContent = ''; $('prog').style.width = '0'; $('status').hidden = true;
   $('addMsg').textContent = ''; closeProfile(); render(); ready();
-  scrollTo({top: 0, behavior: 'smooth'});
+  scrollTo({top: 0, behavior: smooth});
 };
 document.addEventListener('click', e => {
   const z = e.target.closest?.('[data-z]'); if (!z) return;
@@ -1355,7 +1347,7 @@ $('pasteGo').onclick = async () => {
     msg.innerHTML = cands.length || authors.length
       ? `Found <b>${cands.length}</b> book${cands.length===1?'':'s'}${added < cands.length ? ` (${added} new to the list)` : ''}${authors.length ? ` and ${authors.length} author${authors.length>1?'s':''}` : ''}. Paste another photo's text to add more.`
       : 'No books recognised in that text. Check it\'s the text from a shelf photo.';
-    if (added || authors.length) { $('pasteText').value = ''; render(); $('results').scrollIntoView({behavior:'smooth'}); }
+    if (added || authors.length) { $('pasteText').value = ''; render(); $('results').scrollIntoView({behavior: smooth}); }
   } catch { msg.textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
   finally { $('pasteGo').disabled = !$('pasteText').value.trim(); }
 };
@@ -1371,7 +1363,7 @@ document.addEventListener('click', e => {
   const m = e.target.closest?.('[data-m]'), l = e.target.closest?.('[data-look]');
   if (m) { e.preventDefault(); const x = misses[+m.dataset.m]; openPhoto(shots.get(x.frame) || {thumb: x.thumb}, x.box); }
   if (l) { const i = +l.dataset.look; lookingUp = i; $('addQ').value = misses[i].text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-    $('addForm').scrollIntoView({behavior: 'smooth', block: 'center'}); $('addForm').requestSubmit(); }
+    $('other').open = true; $('addForm').scrollIntoView({behavior: smooth, block: 'center'}); $('addForm').requestSubmit(); }
 });
 $('addForm').onsubmit = async e => {
   e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
@@ -1535,45 +1527,44 @@ async function profileData(r){
 async function openProfile(i){
   const r = results[i]; if (!r) return;
   const facts = [r.year && `First published ${r.year}`, r.pages && `About ${r.pages} pages`, r.avg && r.rc>=5 && `${r.avg.toFixed(1)}★ from ${r.rc} Open Library ratings`, r.ed>1 && `${r.ed} editions`].filter(Boolean);
-  $('ptop').innerHTML = `${r.cover ? `<img class="pcover" src="${esc(coverUrl(r.cover,'L'))}" alt="Cover of ${esc(r.title)}">` : `<div class="cover" style="background:var(--band)">${esc(r.title)}<small>${esc(r.author)}</small></div>`}
-    <div><h2>${esc(r.title)}</h2><div class="au">${esc(r.author || 'Unknown author')}</div>
-    <div class="facts"><span><b>${r.score}</b> match</span>${r.lib?.s==='to-read' ? '<span>On your want-to-read list</span>' : ''}${r.lib?.s==='read' ? `<span>You read this${r.lib.r ? ' · '+r.lib.r+'★' : ''}</span>` : ''}${facts.map(f => `<span>${esc(f)}</span>`).join('')}</div></div>
-    <button class="pclose" id="pclose">Close</button>`;
-  $('pclose').onclick = closeProfile;
+  const top = `<button class="link" id="pclose">Back</button>
+    <h1>${esc(r.title)}</h1><p class="au">${esc(r.author || 'Unknown author')}</p>
+    <p class="pscore">${r.score} match</p>
+    ${r.lib?.s==='to-read' ? '<p class="au">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="au">You read this${r.lib.r ? ` and gave it ${r.lib.r} star${r.lib.r>1?'s':''}` : ''}</p>` : ''}`;
   const bf = `https://www.bookfinder.com/search/?author=${enc(r.author||'')}&title=${enc(r.title)}&lang=en&st=sr&ac=qr`;
-  const buy = `<h4>Prices</h4>
-    <a class="compare" href="${esc(bf)}" target="_blank" rel="noopener"><b>Compare used &amp; new prices →</b><span>BookFinder lists current prices from AbeBooks, Amazon, Biblio, eBay, ThriftBooks and more, cheapest first.</span></a>
-    <p class="note" style="margin-top:0">Shelf Scout can't read store prices itself, so these open each store's search for this book. Green-edged stores specialise in used copies.</p>
-    <div class="buy">${shops(r).map(([n,d,u,used]) => `<a class="${used?'used':''}" href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</div>`;
-  const fit = r.why?.length ? `<h4>Why it might suit you</h4><div class="foryou">${r.why.map(w => `<p style="margin:2px 0">${esc(w)}.</p>`).join('')}</div>` : '';
-  const seen = !r.thumb ? '' : r.box ? `<h4>Where you saw it</h4>
+  $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
+  const buy = `<details class="stores"><summary>Check one store</summary>
+    ${shops(r).map(([n,d,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</details>`;
+  const fit = r.why?.length ? `<h2>Why it fits you</h2>${r.why.map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
+  const seen = !r.thumb ? '' : r.box ? `<h2>Where you saw it</h2>
     <div class="where">
       ${r.crop ? `<figure><img class="spinecrop" src="${esc(r.crop)}" alt="Close-up of the spine"><figcaption>The spine</figcaption></figure>` : ''}
-      <figure><span class="spot" data-z="${i}" role="button" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</span><figcaption>${esc(r.frame)} · tap to enlarge</figcaption></figure>
+      <figure><button class="spot" data-z="${i}" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</button><figcaption>${esc(r.frame)}. Tap to enlarge</figcaption></figure>
     </div>`
-    : `<h4>Where you saw it</h4><p class="note" style="margin-top:0">${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
+    : `<h2>Where you saw it</h2><p>${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
   if (!$('prof').open) $('prof').showModal();
-  // what it's about first, then prices, then everything else
-  $('pbody').innerHTML = `<div id="pabout"><h4>What it's about</h4><p class="ploading"><i></i>Fetching the description from Open Library…</p></div><div style="margin-top:26px">${buy}</div>${seen ? `<div style="margin-top:26px">${seen}</div>` : ''}<div style="margin-top:26px">${fit}<div id="pmore"></div></div>`;
+  // why it fits, what it's about, where it is on the shelf, then everything else
+  $('pbody').innerHTML = `${top}${fit}<div id="pabout"><h2>What it's about</h2><p class="ploading">Fetching the description from Open Library…</p></div>${seen}<div id="pmore"></div>${buy}`;
+  $('pclose').onclick = closeProfile;
   $('pbody').scrollTop = 0;
   let P;
   try { P = await profileData(r); } catch { P = null; }
   if (location.hash !== '#book-'+i || !$('pmore')) return;
-  if (!P) { $('pabout').innerHTML = '<h4>What it\'s about</h4><p class="err">Couldn\'t reach Open Library. The price and store links below still work.</p>'; return; }
+  if (!P) { $('pabout').innerHTML = '<h2>What it\'s about</h2><p class="err">Couldn\'t reach Open Library. The price and store links below still work.</p>'; return; }
   const w = P.work || {}, desc = plain(w.description), bio = plain(P.author?.bio);
   const subs = goodSubjects(w.subjects || r.subjects).slice(0,14);
   const places = (w.subject_places||[]).slice(0,6), people = (w.subject_people||[]).slice(0,6), times = (w.subject_times||[]).slice(0,4);
   const more = (P.more||[]).filter(d => d.key !== r.key && d.title).slice(0,6);
   const like = (P.like||[]).filter(d => d.key !== r.key && d.title && !more.some(m => m.key === d.key)).slice(0,6);
   const list = ds => `<ul class="sim">${ds.map(d => { const lb = findInLib(d.title, d.authors[0]); return `<li><a href="${esc(gr(d.title, d.authors[0]))}" target="_blank" rel="noopener">${esc(d.title)}</a>${d.authors[0] ? ` — ${esc(d.authors[0])}` : ''}${d.year ? ` (${d.year})` : ''}${lb?.s==='read' ? ` <span class="note">· you read it${lb.r ? ' '+stars(lb.r) : ''}</span>` : ''}</li>`; }).join('')}</ul>`;
-  $('pabout').innerHTML = `<h4>What it's about</h4>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
-  let h = '';
-  if (subs.length) h += `<h4>Subjects and genres</h4>${chips(subs)}`;
-  if (places.length || times.length) h += `<h4>Setting</h4>${chips([...places, ...times])}`;
-  if (people.length) h += `<h4>Characters and people</h4>${chips(people)}`;
-  if (bio || P.author?.birth_date) h += `<h4>About ${esc(r.author)}</h4>${P.author?.birth_date ? `<p class="note" style="margin-top:0">Born ${esc(P.author.birth_date)}${P.author.death_date ? ', died ' + esc(P.author.death_date) : ''}</p>` : ''}${bio ? paras(bio.slice(0, 900) + (bio.length>900 ? '…' : '')) : ''}`;
-  if (more.length) h += `<h4>More by ${esc(r.author)}</h4>${list(more)}`;
-  if (like.length) h += `<h4>Highly rated in ${esc(P.topic)}</h4>${list(like)}`;
+  $('pabout').innerHTML = `<h2>What it's about</h2>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
+  let h = facts.length ? `<h2>Details</h2><p>${facts.map(esc).join('. ')}.</p>` : '';
+  if (subs.length) h += `<h2>Subjects and genres</h2>${chips(subs)}`;
+  if (places.length || times.length) h += `<h2>Setting</h2>${chips([...places, ...times])}`;
+  if (people.length) h += `<h2>Characters and people</h2>${chips(people)}`;
+  if (bio || P.author?.birth_date) h += `<h2>About ${esc(r.author)}</h2>${P.author?.birth_date ? `<p class="note" style="margin-top:0">Born ${esc(P.author.birth_date)}${P.author.death_date ? ', died ' + esc(P.author.death_date) : ''}</p>` : ''}${bio ? paras(bio.slice(0, 900) + (bio.length>900 ? '…' : '')) : ''}`;
+  if (more.length) h += `<h2>More by ${esc(r.author)}</h2>${list(more)}`;
+  if (like.length) h += `<h2>Highly rated in ${esc(P.topic)}</h2>${list(like)}`;
   h += `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
   $('pmore').innerHTML = h;
 }
@@ -1606,15 +1597,16 @@ function libMatches(b){
   return true;
 }
 function setView(v){
-  document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+  document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib'; $('readview').hidden = v !== 'read';
+  scrollTo(0, 0);
   if (v === 'lib') renderLibView();
   if (v === 'read') window.ShelfReader?.show();
 }
 document.querySelector('.views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
 function renderLibView(){
   const el = $('libview'); if (el.hidden) return;
-  if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h2>My library</h2><p class="hint">Add your Goodreads export on the Scan shelves page first, and your reading will show up here.</p><button data-go="scan">Add my Goodreads export</button></div>`; return; }
+  if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h1>My library</h1><p class="hint">Add your Goodreads export on the Scan page first, and your reading will show up here.</p><button data-go="scan">Add my Goodreads export</button></div>`; return; }
   const read = library.filter(b => b.s === 'read'), rated = read.filter(b => b.r), favs = library.filter(isFav);
   const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
   const dist = [5,4,3,2,1].map(n => [n, rated.filter(b => b.r === n).length]), dmax = Math.max(1, ...dist.map(d => d[1]));
@@ -1638,28 +1630,28 @@ function renderLibView(){
   const fl = lv.filter ? `<div class="active">Showing: <b>${esc(lv.filter.label)}</b> <button class="ghost" data-clear>× Clear</button></div>` : '';
   el.innerHTML = `
   <div class="panel lvtop">
-    <h2>My library</h2>
+    <h1>My library</h1>
     <div class="stats big"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${favs.length}</b><span>favourites</span></div><div><b>${library.filter(b => b.s === 'to-read').length}</b><span>want to read</span></div><div><b>${library.filter(b => b.s === 'currently-reading').length}</b><span>reading now</span></div></div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}★</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
   <div class="lvgrid">
-    <div class="panel" id="lvfav"><h3>♥ Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h3>
+    <div class="panel" id="lvfav"><h2>♥ Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
       <p class="hint">Your top ${MAXFAV}. They count double a 5★ book in your match %. ${favs.length ? 'Tap ♥ to remove one, ♡ on a book below to add one.' : 'Tap ♡ next to any book below to add one. A Goodreads shelf named “favorites” is picked up automatically.'}</p>
       ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
       ${favs.map(row).join('')}
     </div>
-    <div class="panel"><h3>Genres</h3>
+    <div class="panel"><h2>Genres</h2>
       ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="hint">No genres yet.</p>'}
       ${missing ? `<p class="note">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a> (looks each up on Open Library).`}</p>` : ''}
     </div>
-    <div class="panel"><h3>Authors</h3>
+    <div class="panel"><h2>Authors</h2>
       ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">♥</span>' : ''}</b><span>${o.n} read${o.k ? ` · ${(o.r/o.k).toFixed(1)}★` : ''}</span></button>`).join('')}
     </div>
-    <div class="panel"><h3>Shelves</h3>
+    <div class="panel"><h2>Shelves</h2>
       <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
     </div>
   </div>
-  <div class="panel" id="lvbooks"><h3>Books</h3>
+  <div class="panel" id="lvbooks"><h2>Books</h2>
     <div class="lvtools"><input type="text" id="lvq" placeholder="Search your books" value="${esc(lv.q)}" aria-label="Search your books">
       <select id="lvsort" aria-label="Sort"><option value="rating"${lv.sort==='rating'?' selected':''}>Favourites &amp; rating</option><option value="title"${lv.sort==='title'?' selected':''}>Title</option><option value="author"${lv.sort==='author'?' selected':''}>Author</option></select></div>
     ${fl}
@@ -1670,10 +1662,10 @@ function renderLibView(){
 }
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
-  if (t.dataset.go) { setView(t.dataset.go); return; }
+  if (t.dataset.go) { setView(t.dataset.go); $('libBox').open = true; $('libBox').scrollIntoView({behavior: smooth, block: 'center'}); return; }
   if (t.dataset.fav != null) {
     const b = library[+t.dataset.fav];
-    if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; renderLibView(); $('lvfav').scrollIntoView({behavior: 'smooth', block: 'center'}); return; }
+    if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; renderLibView(); $('lvfav').scrollIntoView({behavior: smooth, block: 'center'}); return; }
     lv.msg = '';
     // removing one: anything beyond it on a "favorites" shelf stays out, so the 5 don't silently refill
     if (isFav(b)) { b.f = false; for (const x of library) if (x.f === undefined && /fav/i.test(x.sh || '') && !isFav(x)) x.f = false; }
@@ -1687,7 +1679,7 @@ $('libview').addEventListener('click', async e => {
     const type = t.dataset.f, v = type === 'stars' ? +t.dataset.v : t.dataset.v;
     const label = type === 'fav' ? 'Favourites' : type === 'stars' ? `${v}★ books` : type === 'shelf' ? shelfName(v) : v;
     lv.filter = lv.filter?.type === type && lv.filter?.value === v ? null : {type, value: v, label}; lv.more = false;
-    renderLibView(); if (lv.filter) $('lvbooks').scrollIntoView({behavior: 'smooth', block: 'start'}); return;
+    renderLibView(); if (lv.filter) $('lvbooks').scrollIntoView({behavior: smooth, block: 'start'}); return;
   }
   if (t.hasAttribute('data-clear')) { lv.filter = null; renderLibView(); return; }
   if (t.hasAttribute('data-more')) { lv.more = true; renderLibView(); return; }
@@ -1820,7 +1812,7 @@ async function lvSearch(){
   lvSearching = true; lvShow();
   const entries = [...live], st = $('statusText');
   lvStop(); $('live').close(); $('status').hidden = false; $('strip').innerHTML = ''; $('prog').style.width = '10%';
-  st.scrollIntoView({behavior: 'smooth', block: 'center'});
+  st.scrollIntoView({behavior: smooth, block: 'center'});
   try {
     if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste(); }
     await loadDict().catch(() => {});
@@ -1858,9 +1850,9 @@ async function lvSearch(){
     store.set('sf-results', results); store.set('sf-spotted', spotted); store.set('sf-misses', misses);
     live = []; lvSave(); $('prog').style.width = '100%';
     st.innerHTML = `Done. Found <b>${cands.length}</b> book${cands.length === 1 ? '' : 's'}${added < cands.length ? ` (${added} new to the list)` : ''}.`;
-    render(); if (results.length || misses.length) $('results').scrollIntoView({behavior: 'smooth'});
+    render(); if (results.length || misses.length) $('results').scrollIntoView({behavior: smooth});
   } catch {
-    st.innerHTML = '<span class="err">Couldn’t finish the search. Your live list is saved: tap Live scan, then Search again.</span>';
+    st.innerHTML = '<span class="err">Couldn’t finish the search. Your live list is saved: tap Scan a shelf, then Search again.</span>';
   } finally { lvSearching = false; }
 }
 $('liveOpen').onclick = () => { $('live').showModal(); lvStart(); };

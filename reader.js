@@ -38,11 +38,11 @@ let books = [], msg = '';
 async function show(){
   const el = $('readview');
   try { books = (await allBooks()).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)); }
-  catch { el.innerHTML = '<div class="panel"><h2>Read</h2><p class="err">This browser won\'t let Shelf Scout save books. In Safari, turn off Private Browsing and try again.</p></div>'; return; }
+  catch { el.innerHTML = '<div class="panel"><h1>Read</h1><p class="err">This browser won\'t let Shelf Scout save books. In Safari, turn off Private Browsing and try again.</p></div>'; return; }
   el.innerHTML = `<div class="panel">
-    <h2>Read</h2>
+    <h1>Read</h1>
     <p class="hint">Add your own EPUB books and read them here. They're saved on this phone and open where you left off.</p>
-    <label class="drop" id="epDrop"><input type="file" id="epFile" accept=".epub,application/epub+zip" multiple><b>Add EPUB books</b><span>.epub files from Files, Downloads or iCloud Drive</span></label>
+    <label class="drop" id="epDrop"><input type="file" id="epFile" class="vh" accept=".epub,application/epub+zip" multiple><b>Add EPUB books</b><span>.epub files from Files, Downloads or iCloud Drive</span></label>
     <p class="note" id="epMsg" aria-live="polite">${esc(msg)}</p>
     <details class="help"><summary>Where do I get EPUB files?</summary>
       <ul>
@@ -52,7 +52,7 @@ async function show(){
       </ul>
     </details>
   </div>
-  ${books.length ? `<div class="panel"><h3>Your books</h3>${books.map(b => `<div class="ebook">
+  ${books.length ? `<div class="panel"><h2>Your books</h2>${books.map(b => `<div class="ebook">
       <button class="ecover" data-open="${esc(b.id)}" aria-label="Read ${esc(b.title)}">${b.cover ? `<img src="${esc(b.cover)}" alt="">` : `<span>${esc(b.title)}</span>`}</button>
       <div><b>${esc(b.title)}</b><span>${esc(b.author || '')}</span>
         <div class="eprog" aria-label="${Math.round((b.pct || 0)*100)}% read"><i style="width:${Math.round((b.pct || 0)*100)}%"></i></div>
