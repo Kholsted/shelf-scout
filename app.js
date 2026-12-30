@@ -1699,11 +1699,14 @@ $('libview').addEventListener('change', e => { if (e.target.id === 'lvsort') { l
 showLib(); render(); ready(); route();
 
 // ---------- live scan: read spines from the camera as you move along the shelf ----------
-// A picture is taken each time the camera is held still, and read on the phone. Nothing is searched until you press Search.
-let live = store.get('sf-live') || [];   // [{id, text, lines, conf, sure, edited, crop, frame, thumb}]
-let lvStream = null, lvTimer = 0, lvBusy = false, lvPrev = null, lvLast = null, lvReads = 0, lvRun = 0, lvSearching = false;
+// The sharpest picture is read each time the view has moved on, on the phone. Each picture's full reading is kept,
+// so Search runs it through the same matcher as a photo or video scan. Nothing is searched until you press Search.
+const LV0 = {frames: [], entries: [], dropped: []};
+let live = (() => { const s = store.get('sf-live2'); return s?.frames ? s : {...LV0, frames: [], entries: [], dropped: []}; })();
+// frames: [{label, thumb, ls, crops:{strip: dataURL}}]; entries: [{id, text, conf, sure, edited, crop, frame, thumb, refs:[[frame, strip]]}]
+let lvStream = null, lvTimer = 0, lvBusy = false, lvLast = null, lvBest = null, lvRun = 0, lvSearching = false, lvMoved = 0;
 const lvSay = t => $('liveMsg').textContent = t;
-const lvSave = () => { if (!store.set('sf-live', live)) store.set('sf-live', live.map(e => ({...e, thumb:'', crop:''}))); };
+const lvSave = () => { if (!store.set('sf-live2', live)) store.set('sf-live2', {...live, frames: live.frames.map(f => ({...f, thumb: '', crops: {}})), entries: live.entries.map(e => ({...e, thumb: '', crop: ''}))}); };
 const lvWords = t => [...new Set(words(t))];
 // the same spine read twice: nearly all of the shorter reading is in the longer one, and they're of similar length
 function lvSame(a, b){
@@ -1711,46 +1714,52 @@ function lvSame(a, b){
   const m = s.filter(w => l.some(v => near(w, v))).length;
   return s.length > 0 && m >= .8*s.length && m >= .6*l.length;
 }
+const nbox = (b, cv) => ({x0: b.x0/cv.width, y0: b.y0/cv.height, x1: b.x1/cv.width, y1: b.y1/cv.height});
+const ubox = bs => ({x0: Math.min(...bs.map(b => b.x0)), y0: Math.min(...bs.map(b => b.y0)), x1: Math.max(...bs.map(b => b.x1)), y1: Math.max(...bs.map(b => b.y1))});
 // one picture's readings, grouped by spine, added to the list; returns a close-up of one that needs a closer look
 function lvLog(cv, rs){
-  const all = paddleLines(rs, cv), clean = cleanRead(all);
+  // (cleaning works in pixels; positions are kept as fractions of the picture after that)
+  const px = paddleLines(rs, cv), N = ls => ls.map(l => ({...l, box: l.box && nbox(l.box, cv)}));
+  const all = N(px), clean = N(cleanRead(px));
   const by = ls => ls.reduce((m, l) => m.set(l.strip, [...(m.get(l.strip) || []), l]), new Map());
   const good = by(clean);
-  const th = document.createElement('canvas'); [th.width, th.height] = fit(cv.width, cv.height, 480);
+  const th = document.createElement('canvas'); [th.width, th.height] = fit(cv.width, cv.height, 720);
   th.getContext('2d').drawImage(cv, 0, 0, th.width, th.height);
-  const thumb = th.toDataURL('image/jpeg', .5), frame = 'live ' + Date.now().toString(36);
+  const fi = live.frames.length, label = `live picture ${fi + 1}`;
+  const fr = {label, thumb: th.toDataURL('image/jpeg', .6), ls: clean, crops: {}};
   let hint = null, added = 0;
   for (const [strip, raw] of by(all)){
-    const box = {x0: Math.min(...raw.map(l => l.box.x0))/cv.width, y0: Math.min(...raw.map(l => l.box.y0))/cv.height,
-                 x1: Math.max(...raw.map(l => l.box.x1))/cv.width, y1: Math.max(...raw.map(l => l.box.y1))/cv.height};
-    const ls = good.get(strip);
+    const box = padBox(ubox(raw.map(l => l.box))), ls = good.get(strip);
     if (!ls) {   // lettering there, but nothing readable
-      if (!hint && raw.map(l => l.text).join('').replace(/[^a-z]/gi, '').length >= 4) hint = {crop: cropSpine(cv, padBox(box))};
+      if (!hint && raw.map(l => l.text).join('').replace(/[^a-z]/gi, '').length >= 4) hint = {crop: cropSpine(cv, box)};
       continue;
     }
-    const lines = ls.map(l => l.text), text = lines.join(' ').replace(/\s+/g, ' ').trim();
+    const crop = cropSpine(cv, box); fr.crops[strip] = crop;
+    const text = ls.map(l => l.text).join(' ').replace(/\s+/g, ' ').trim();
     const len = ls.reduce((s, l) => s + l.text.length, 0), conf = ls.reduce((s, l) => s + l.conf*l.text.length, 0)/len;
-    const old = live.find(e => lvSame(e.text, text));
-    const e = old || {id: frame + '/' + strip, conf: 0, sure: false};
-    // sure only when read clearly: reading the same picture twice gives the same mistake, so it proves nothing
-    if (!e.edited && conf > e.conf) Object.assign(e, {text, lines, conf, crop: cropSpine(cv, padBox(box)), frame, thumb});
-    if (conf >= 88) e.sure = true;
-    if (!old) { live.push(e); added++; }
+    const old = live.entries.find(e => !e.edited && lvSame(e.text, text));
+    const e = old || {id: fi + '/' + strip, conf: 0, sure: false, refs: []};
+    e.refs.push([fi, strip]);
+    if (!e.edited && conf > e.conf) Object.assign(e, {text, conf, crop, frame: label, thumb: fr.thumb});
+    // sure only when read clearly, or read the same way in two different pictures
+    if (conf >= 88 || (old && new Set(old.refs.map(r => r[0])).size > 1)) e.sure = true;
+    if (!old) { live.entries.push(e); added++; }
     if (!e.sure && !hint) hint = {crop: e.crop};
   }
+  live.frames.push(fr);
   if (added) navigator.vibrate?.(60);
   lvSave();
   return {hint, added};
 }
 function lvShow(){
-  const review = $('live').classList.contains('review');
-  $('liveList').innerHTML = (review ? live : [...live].reverse()).map(e => review
+  const review = $('live').classList.contains('review'), L = live.entries;
+  $('liveList').innerHTML = (review ? L : [...L].reverse()).map(e => review
     ? `<li>${e.crop ? `<img src="${esc(e.crop)}" alt="">` : ''}<input value="${esc(e.text)}" data-lv="${esc(e.id)}" aria-label="What this spine says"><button class="ghost" data-del="${esc(e.id)}">Remove</button>${e.sure ? '' : '<span class="unsure">Not sure about this one. Check the spelling.</span>'}</li>`
     : `<li><span>${esc(e.text)}</span>${e.sure ? '' : '<span class="unsure">not sure</span>'}</li>`).join('');
-  $('liveTitle').textContent = review ? `Check your list (${live.length})` : live.length ? `${live.length} spine${live.length === 1 ? '' : 's'} logged` : 'Point at the spines';
-  $('liveSearch').textContent = `Search ${live.length} book${live.length === 1 ? '' : 's'}`;
-  $('liveSearch').disabled = !live.length || lvSearching;
-  $('liveNone').hidden = !review; $('liveNone').textContent = live.length ? 'Fancy or worn lettering can be misread, so check each line against its picture.' : 'Nothing logged yet. Tap Keep scanning.';
+  $('liveTitle').textContent = review ? `Check your list (${L.length})` : L.length ? `${L.length} spine${L.length === 1 ? '' : 's'} logged` : 'Point at the spines';
+  $('liveSearch').textContent = `Search ${L.length} spine${L.length === 1 ? '' : 's'}`;
+  $('liveSearch').disabled = !L.length || lvSearching;
+  $('liveNone').hidden = !review; $('liveNone').textContent = L.length ? 'Fancy or worn lettering can be misread, so check each line against its picture. You can leave the spelling as it is: the search allows for small mistakes.' : 'Nothing logged yet. Tap Keep scanning.';
 }
 function lvReview(on){
   $('live').classList.toggle('review', on);
@@ -1759,34 +1768,40 @@ function lvReview(on){
   lvShow();
 }
 function lvStop(){
-  lvRun++; clearInterval(lvTimer); lvTimer = 0;
+  lvRun++; clearInterval(lvTimer); lvTimer = 0; lvBest = null;
   lvStream?.getTracks().forEach(t => t.stop()); lvStream = null; $('lvv').srcObject = null;
 }
+const lvCv = document.createElement('canvas');
+// every 250 ms: keep the sharpest picture since the last read; read it once the reader is free and the view has moved on
 async function lvTick(){
   const v = $('lvv');
-  if (!lvStream || lvBusy || v.readyState < 2 || !v.videoWidth) return;
-  const g = sig(v), still = lvPrev && diff(g, lvPrev) < 5; lvPrev = g;
-  if (!still) return;
-  // the same view is read at most twice (the second read confirms the first)
-  const same = lvLast && diff(g, lvLast) < 8;
-  if (same && lvReads >= 2) return;
-  lvReads = same ? lvReads + 1 : 1; lvLast = g; lvBusy = true;
+  if (!lvStream || v.readyState < 2 || !v.videoWidth) return;
+  const g = sig(v);
+  if (lvLast && diff(g, lvLast) < 7) { if (!lvBusy) lvBest = null; return; }   // still the view that was just read
+  const s = sharpness(v), now = Date.now();
+  if (!lvBest || s > lvBest.s) {
+    [lvCv.width, lvCv.height] = fit(v.videoWidth, v.videoHeight, 1920);
+    lvCv.getContext('2d').drawImage(v, 0, 0, lvCv.width, lvCv.height);
+    lvBest = {s, g, t: lvBest?.t || now};
+  }
+  // wait a moment for a sharp one, unless the view is about to slide out of reach
+  if (lvBusy || now - lvBest.t < 500) return;
+  const best = lvBest; lvBest = null; lvLast = best.g; lvBusy = true;
+  const cv = document.createElement('canvas'); cv.width = lvCv.width; cv.height = lvCv.height; cv.getContext('2d').drawImage(lvCv, 0, 0);
   const run = lvRun;
   try {
-    const cv = document.createElement('canvas'); [cv.width, cv.height] = fit(v.videoWidth, v.videoHeight, 1920);
-    cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
-    lvSay('Reading… you can hold still or move on slowly.');
+    lvSay('Reading… keep moving slowly along the shelf.');
     const rs = await PaddleReader.read(cv);
     if (run !== lvRun) return;
     const {hint, added} = lvLog(cv, rs);
     $('liveHint').hidden = !hint?.crop; if (hint?.crop) $('liveHintImg').src = hint.crop;
-    lvSay(hint ? `${added ? `Logged ${added} new. ` : ''}One needs a closer look.` : added ? `Logged ${added} new. Move along the shelf.` : rs.length ? 'Nothing new here. Move along the shelf.' : 'No lettering found. Move closer to the spines.');
+    lvSay(hint ? `${added ? `Logged ${added} new. ` : ''}One needs a closer look.` : added ? `Logged ${added} new. Keep moving slowly.` : rs.length ? 'Nothing new here. Move along the shelf.' : 'No lettering found. Move closer to the spines.');
     lvShow();
-  } catch { lvSay('Couldn’t read that picture. Hold still to try again.'); lvLast = null; }
+  } catch { lvSay('Couldn’t read that picture. Keep going.'); lvLast = null; }
   finally { lvBusy = false; }
 }
 async function lvStart(){
-  lvStop(); lvReview(false); lvPrev = lvLast = null; $('liveHint').hidden = true;
+  lvStop(); lvReview(false); lvLast = null; $('liveHint').hidden = true;
   const run = lvRun;
   if (!navigator.mediaDevices?.getUserMedia) { lvSay('This browser can’t use the camera here. Open the page in Safari or Chrome.'); return; }
   lvSay('Starting the camera…');
@@ -1804,51 +1819,44 @@ async function lvStart(){
     engine = 'paddle';
   } catch { if (run === lvRun) lvSay('The live reader can’t run on this phone. Use photos instead.'); return; }
   if (run !== lvRun) return;
-  lvSay('Hold still on a few spines at a time.');
-  lvTimer = setInterval(lvTick, 300);
+  lvSay('Move slowly along the shelf, a few spines at a time.');
+  lvTimer = setInterval(lvTick, 250);
 }
 async function lvSearch(){
-  if (!live.length || lvSearching) return;
+  if (!live.entries.length || lvSearching) return;
   lvSearching = true; lvShow();
-  const entries = [...live], st = $('statusText');
+  const {frames, entries, dropped} = live, st = $('statusText');
   lvStop(); $('live').close(); $('status').hidden = false; $('strip').innerHTML = ''; $('prog').style.width = '10%';
   st.scrollIntoView({behavior: smooth, block: 'center'});
   try {
     if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste(); }
     await loadDict().catch(() => {});
-    st.textContent = `Searching for ${entries.length} books…`; $('prog').style.width = '40%';
-    const M = makeMatcher(), f = {label: 'live scan', thumb: '', authors: new Set()};
-    // readings you left alone go through the spine matcher; ones you corrected are searched as typed
-    M.add(f, entries.flatMap((e, i) => e.edited ? [] : e.lines.map(text => ({text, conf: 95, strip: i, deg: 0}))), true);
-    // (the matcher numbers spines in the order it was given them)
-    const order = entries.map((e, i) => i).filter(i => !entries[i].edited);
-    const {cands, authors} = await M.finish(t => st.textContent = t);
-    const got = new Map(), done = new Set();   // book key -> entry
-    for (const {doc, gi} of M.found.values()) if (gi >= 0 && order[gi] !== undefined) { got.set(doc.key, entries[order[gi]]); done.add(order[gi]); }
-    for (const [i, e] of entries.entries()){
-      if (!e.edited) continue;
+    st.textContent = `Searching for ${entries.length} spines…`; $('prog').style.width = '40%';
+    // readings you removed or corrected are taken out of the pictures; corrected ones are searched as typed
+    const skip = new Set([...dropped, ...entries.filter(e => e.edited).flatMap(e => e.refs)].map(r => r.join('/')));
+    const M = makeMatcher();
+    frames.forEach((fr, fi) => {
+      const ls = fr.ls.filter(l => !skip.has(fi + '/' + l.strip));
+      if (!ls.length) return;
+      const f = {label: fr.label, thumb: fr.thumb, authors: new Set()};
+      M.add(f, ls, true);
+      f.crops = f.strips.map(g => fr.crops[g[0].strip] || ''); f.pairs = []; f.pairCrops = [];
+      if (fr.thumb) shots.set(fr.label, {label: fr.label, thumb: fr.thumb});
+    });
+    const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
+    for (const e of entries){
+      if (!e.edited || !e.text) continue;
       let doc = (await searchQ(e.text))[0]; if (doc?.gb) doc = await toOL(doc);
-      if (!doc) continue;
-      done.add(i); got.set(doc.key, e);
-      if (!cands.some(c => c.key === doc.key)) cands.push(toCand(doc, '', ''));
+      if (!doc) { miss.push({text: e.text, frame: e.frame, thumb: e.thumb, crop: e.crop}); continue; }
+      if (!cands.some(c => c.key === doc.key)) cands.push({...toCand(doc, e.frame, e.thumb), crop: e.crop});
     }
     let added = 0;
-    for (const c of cands){
-      const e = got.get(c.key);
-      if (e) { Object.assign(c, {frame: e.frame, thumb: e.thumb, crop: e.crop}); shots.set(e.frame, {label: e.frame, thumb: e.thumb}); }
-      else c.frame = 'live scan';
-      if (!results.some(r => r.key === c.key)) { results.push(scoreBook(c)); added++; }
-    }
-    const known = cands.flatMap(c => [...words(c.title), ...words(c.author)]);
-    for (const [i, e] of entries.entries()){
-      const w = words(e.text);
-      if (done.has(i) || !w.length || w.filter(x => known.some(k => near(x, k))).length >= .6*w.length) continue;
-      if (!misses.some(m => lvSame(m.text, e.text))) misses.push({text: e.text, frame: e.frame, thumb: e.thumb, crop: e.crop});
-    }
+    for (const c of cands) if (!results.some(r => r.key === c.key)) { results.push(scoreBook(c)); added++; }
+    for (const m of miss || []) if (!misses.some(x => lvSame(x.text, m.text))) misses.push(m);
     for (const a of authors) { const i = spotted.findIndex(x => last(x.name) === last(a.name)); if (i < 0) spotted.push(a); else spotted[i] = a; }
     results.sort((a, b) => b.score - a.score); tab = 'new';
     store.set('sf-results', results); store.set('sf-spotted', spotted); store.set('sf-misses', misses);
-    live = []; lvSave(); $('prog').style.width = '100%';
+    live = {frames: [], entries: [], dropped: []}; lvSave(); $('prog').style.width = '100%';
     st.innerHTML = `Done. Found <b>${cands.length}</b> book${cands.length === 1 ? '' : 's'}${added < cands.length ? ` (${added} new to the list)` : ''}.`;
     render(); if (results.length || misses.length) $('results').scrollIntoView({behavior: smooth});
   } catch {
@@ -1862,12 +1870,13 @@ $('liveDone').onclick = () => { lvStop(); lvReview(true); };
 $('liveMore').onclick = () => lvStart();
 $('liveSearch').onclick = lvSearch;
 $('liveList').addEventListener('input', e => {
-  const x = live.find(x => x.id === e.target.dataset.lv); if (!x) return;
+  const x = live.entries.find(x => x.id === e.target.dataset.lv); if (!x) return;
   Object.assign(x, {text: e.target.value.trim(), edited: true, sure: true}); lvSave();
 });
 $('liveList').addEventListener('click', e => {
   const id = e.target.dataset.del; if (!id) return;
-  live = live.filter(x => x.id !== id); lvSave(); lvShow();
+  const x = live.entries.find(x => x.id === id); if (x) live.dropped.push(...x.refs);
+  live.entries = live.entries.filter(x => x.id !== id); lvSave(); lvShow();
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden && lvStream) { lvStop(); lvReview(true); } });
 
