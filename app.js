@@ -1282,6 +1282,7 @@ function render(){
   document.body.classList.toggle('has-results', !none); $('results').hidden = none;
   if (none) return;
   const v = visible(), read = results.filter(isRead);
+  picksCar(v);
   shelfCar();
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
   let ri = 0;
@@ -1352,6 +1353,46 @@ function shelfCar(){
   };
   el.classList.remove('lit');
   if (img && !img.complete) img.addEventListener('load', go, {once: true}); else requestAnimationFrame(go);
+}
+// top picks: the best matches as cards on a curve. The middle card faces you and glows; the others turn away
+// and sink back the further they are from it. Native scrolling does the swiping and snapping, so it feels
+// like the phone's own; each frame, the cards are turned by how far they sit from the middle.
+let picksKey = '';
+function picksCar(v){
+  const el = $('picks'), list = v.slice(0, 15);
+  if (list.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
+  const key = list.map(r => r.key + r.score).join();
+  if (key === picksKey) return;
+  picksKey = key;
+  el.innerHTML = `<div class="pkhead"><h3>Top picks here</h3><span class="note">Swipe · tap the middle book</span></div>
+    <div class="pk" tabindex="0" aria-label="Top picks, swipe sideways"><div class="pkrow">${list.map((r, j) => `
+      <a class="pkc${r.score >= HOT ? ' hot' : ''}" href="#book-${results.indexOf(r)}" data-j="${j}" style="--j:${j}" aria-label="${esc(`${r.title} by ${r.author || 'unknown author'}, ${r.score}% match`)}">
+        <span class="pkimg">${coverImg(r, 'L', 'pkcov')}<span class="pkm">${r.score}%</span></span>
+        <span class="pkt"><b>${esc(r.title)}</b><span>${esc(r.author || 'Unknown author')}</span></span>
+      </a>`).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
+  el.hidden = false;
+  const pk = el.querySelector('.pk'), cards = [...el.querySelectorAll('.pkc')];
+  let raf = 0, mid = 0;
+  const lay = () => {
+    raf = 0;
+    const c = pk.scrollLeft + pk.clientWidth/2;
+    let best = 0, bd = 1e9;
+    cards.forEach((k, j) => {
+      const o = (k.offsetLeft + k.offsetWidth/2 - c)/k.offsetWidth, a = Math.min(3, Math.abs(o));
+      if (Math.abs(o) < bd) { bd = Math.abs(o); best = j; }
+      k.style.transform = smooth === 'auto' ? '' : `translateZ(${-a*90}px) rotateY(${Math.max(-3, Math.min(3, o))*-24}deg) scale(${1 - a*.06})`;
+      k.style.zIndex = String(100 - Math.round(a*10));
+      k.style.opacity = String(Math.max(.35, 1 - a*.22));
+    });
+    if (best !== mid || !cards[mid].classList.contains('center')) { cards[mid]?.classList.remove('center'); mid = best; cards[mid].classList.add('center'); }
+  };
+  const ask = () => { if (!raf) raf = requestAnimationFrame(lay); };
+  pk.addEventListener('scroll', ask, {passive: true}); addEventListener('resize', ask);
+  const goTo = j => { const k = cards[Math.max(0, Math.min(cards.length - 1, j))]; pk.scrollTo({left: k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2, behavior: smooth}); };
+  // a side card comes to the middle first; the middle one opens
+  pk.addEventListener('click', e => { const k = e.target.closest('.pkc'); if (k && !k.classList.contains('center')) { e.preventDefault(); goTo(+k.dataset.j); } });
+  pk.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); goTo(mid + (e.key === 'ArrowRight' ? 1 : -1)); } });
+  el.classList.remove('in'); requestAnimationFrame(() => { pk.scrollLeft = 0; lay(); el.classList.add('in'); });
 }
 $('filter').onchange = e => { tab = e.target.value; render(); };
 $('clear').onclick = () => {
