@@ -173,9 +173,30 @@ async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.o
 // the book's cover; with no cover (or one that fails to load), the spine as it was seen, else a plain block with the title
 function coverImg(r, size='M', cls='bcover'){
   const src = r.cover ? coverUrl(r.cover, size) : '', alt = esc(`Cover of ${r.title}`);
-  const fall = r.crop || '';
-  if (!src && !fall) return `<span class="${cls} nocover" aria-hidden="true">${esc(r.title.slice(0, 40))}</span>`;
-  return `<img class="${cls}${src ? '' : ' spinecov'}" src="${esc(src || fall)}" alt="${alt}" loading="lazy" decoding="async"${src && fall ? ` data-fall="${esc(fall)}"` : ''} onerror="if(this.dataset.fall){this.src=this.dataset.fall;this.classList.add('spinecov');this.removeAttribute('data-fall')}else{this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls} nocover',textContent:this.alt.replace(/^Cover of /,'')}))}">`;
+  const fall = r.crop || '', tag = ` data-ck="${esc(r.key || '')}" data-cs="${size}" data-cc="${cls}"`;
+  if (!src && !fall) return `<span class="${cls} nocover" aria-hidden="true"${tag}>${esc(r.title.slice(0, 40))}</span>`;
+  return `<img class="${cls}${src ? '' : ' spinecov'}"${tag} src="${esc(src || fall)}" alt="${alt}" loading="lazy" decoding="async"${src && fall ? ` data-fall="${esc(fall)}"` : ''} onerror="if(this.dataset.fall){this.src=this.dataset.fall;this.classList.add('spinecov');this.removeAttribute('data-fall')}else{this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls} nocover',textContent:this.alt.replace(/^Cover of /,'')}))}">`;
+}
+// books found without a cover: look one up (Open Library by title and author, then Google Books) and swap it in
+const coverTried = new Set();
+async function fillCovers(list){
+  const todo = list.filter(r => !r.cover && r.key && !coverTried.has(r.key)).slice(0, 20);
+  if (!todo.length) return;
+  todo.forEach(r => coverTried.add(r.key));
+  let changed = false;
+  await Promise.all(todo.map(async r => {
+    const same = d => norm(cleanTitle(d.title)) === norm(cleanTitle(r.title)) || norm(d.title).startsWith(norm(cleanTitle(r.title)));
+    try {
+      let d = (await olq(() => olSearch(`title=${enc(cleanTitle(r.title))}${r.author ? `&author=${enc(r.author)}` : ''}`, 5))).find(d => d.cover && same(d));
+      if (!d) d = (await gbSearch(`intitle:${cleanTitle(r.title)}${r.author ? ` inauthor:${r.author}` : ''}`, 5).catch(() => [])).find(d => d.cover && same(d));
+      if (!d) return;
+      r.cover = d.cover; changed = true;
+      document.querySelectorAll(`[data-ck="${CSS.escape(r.key)}"]`).forEach(el => {
+        const t = document.createElement('template'); t.innerHTML = coverImg(r, el.dataset.cs, el.dataset.cc).trim(); el.replaceWith(t.content.firstChild);
+      });
+    } catch {}
+  }));
+  if (changed) store.set('sf-results', results);
 }
 const coverUrl = (id, size='M') => !id ? '' : /^https?:/.test(id) ? id : `https://covers.openlibrary.org/b/id/${id}-${size}.jpg`;
 
@@ -1284,6 +1305,7 @@ function render(){
   const v = visible(), read = results.filter(isRead);
   picksCar(v);
   shelfCar();
+  fillCovers(results);
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
   let ri = 0;
   const row = r => `<article class="book" style="--i:${Math.min(ri++, 12)}"><a href="#book-${results.indexOf(r)}">${coverImg(r)}
