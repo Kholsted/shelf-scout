@@ -146,6 +146,13 @@ async function toOL(d){
   return olCache[ck] || {...d, ed: 5};   // not on Open Library: keep Google's record
 }
 async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
+// the book's cover; with no cover (or one that fails to load), the spine as it was seen, else a plain block with the title
+function coverImg(r, size='M', cls='bcover'){
+  const src = r.cover ? coverUrl(r.cover, size) : '', alt = esc(`Cover of ${r.title}`);
+  const fall = r.crop || '';
+  if (!src && !fall) return `<span class="${cls} nocover" aria-hidden="true">${esc(r.title.slice(0, 40))}</span>`;
+  return `<img class="${cls}${src ? '' : ' spinecov'}" src="${esc(src || fall)}" alt="${alt}" loading="lazy" decoding="async"${src && fall ? ` data-fall="${esc(fall)}"` : ''} onerror="if(this.dataset.fall){this.src=this.dataset.fall;this.classList.add('spinecov');this.removeAttribute('data-fall')}else{this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls} nocover',textContent:this.alt.replace(/^Cover of /,'')}))}">`;
+}
 const coverUrl = (id, size='M') => !id ? '' : /^https?:/.test(id) ? id : `https://covers.openlibrary.org/b/id/${id}-${size}.jpg`;
 
 const JUNK = /new york times|bestseller|reviewed|nouvelles|staff pick|large print|book club|readers? guide|accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
@@ -1243,8 +1250,8 @@ function render(){
   if (none) return;
   const v = visible(), read = results.filter(isRead);
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
-  const row = r => `<article class="book"><a href="#book-${results.indexOf(r)}">
-      <span><h3>${esc(r.title)}</h3><span class="au">${esc(r.author || 'Unknown author')}</span>${isRead(r) && r.lib.r ? `<span class="stars" role="img" aria-label="You gave it ${r.lib.r} stars">${stars(r.lib.r)}</span>` : ''}</span>
+  const row = r => `<article class="book"><a href="#book-${results.indexOf(r)}">${coverImg(r)}
+      <span class="binfo"><h3>${esc(r.title)}</h3><span class="au">${esc(r.author || 'Unknown author')}</span>${isRead(r) && r.lib.r ? `<span class="stars" role="img" aria-label="You gave it ${r.lib.r} stars">${stars(r.lib.r)}</span>` : ''}</span>
       <span class="score"><b>${r.score}</b> match</span></a></article>`;
   const pickBtn = (p, ai, pi) => `<button class="ghost" data-pick="${ai}/${pi}">${esc(p.title)}${p.lib?.s==='to-read' ? ' (want to read)' : ''}</button>`;
   const authors = `<section class="authors">
@@ -1627,6 +1634,7 @@ async function openProfile(i){
   const r = results[i]; if (!r) return;
   const facts = [r.year && `First published ${r.year}`, r.pages && `About ${r.pages} pages`, r.avg && r.rc>=5 && `${r.avg.toFixed(1)}★ from ${r.rc} Open Library ratings`, r.ed>1 && `${r.ed} editions`].filter(Boolean);
   const top = `<button class="link" id="pclose">Back</button>
+    ${coverImg(r, 'L', 'pcover')}
     <h1>${esc(r.title)}</h1><p class="au">${esc(r.author || 'Unknown author')}</p>
     <p class="pscore">${r.score} match</p>
     ${r.lib?.s==='to-read' ? '<p class="au">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="au">You read this${r.lib.r ? ` and gave it ${r.lib.r} star${r.lib.r>1?'s':''}` : ''}</p>` : ''}`;

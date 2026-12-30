@@ -87,7 +87,12 @@ label.row{display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wra
 .show select{flex:none;max-width:100%;width:auto;color:var(--acc);font-weight:600}
 .book{border-bottom:1px solid var(--line)}
 .book>a{display:flex;align-items:center;justify-content:space-between;gap:16px;min-height:84px;padding:12px 0;color:inherit;font-weight:400;text-decoration:none}
-.book>a>span:first-child{display:flex;flex-direction:column;gap:2px}
+.book>a>.binfo{display:flex;flex-direction:column;gap:2px;flex:1 1 auto;min-width:0}
+.bcover{flex:none;width:52px;height:78px;object-fit:cover;border-radius:4px;background:var(--line);box-shadow:0 1px 4px rgba(0,0,0,.25)}
+.bcover.spinecov,.pcover.spinecov{object-fit:contain;background:#111}
+.nocover{display:flex;align-items:center;justify-content:center;padding:4px;text-align:center;font-size:.6rem;line-height:1.15;font-weight:700;color:var(--soft);overflow:hidden}
+.pcover{display:block;width:140px;height:210px;object-fit:cover;border-radius:6px;margin:12px 0 4px;background:var(--line);box-shadow:0 2px 10px rgba(0,0,0,.3)}
+.pcover.nocover{font-size:.9rem}
 .book h3{font-size:1.1875rem;font-weight:600;line-height:1.2;letter-spacing:0}
 .book .au{color:var(--soft)}
 .score{flex:none;text-align:right;color:var(--soft);font-size:.875rem;line-height:1.3}
