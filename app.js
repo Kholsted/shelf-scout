@@ -1754,11 +1754,11 @@ function lvShow(){
   const review = $('live').classList.contains('review');
   $('liveList').innerHTML = (review ? live : [...live].reverse()).map(e => review
     ? `<li>${e.crop ? `<img src="${esc(e.crop)}" alt="">` : ''}<input value="${esc(e.text)}" data-lv="${esc(e.id)}" aria-label="What this spine says"><button class="ghost" data-del="${esc(e.id)}">Remove</button>${e.sure ? '' : '<span class="unsure">Not sure about this one. Check the spelling.</span>'}</li>`
-    : `<li><span>${esc(e.text)}</span><span class="${e.sure ? 'note' : 'unsure'}">${e.sure ? '✓' : 'not sure'}</span></li>`).join('');
+    : `<li><span>${esc(e.text)}</span>${e.sure ? '' : '<span class="unsure">not sure</span>'}</li>`).join('');
   $('liveTitle').textContent = review ? `Check your list (${live.length})` : live.length ? `${live.length} spine${live.length === 1 ? '' : 's'} logged` : 'Point at the spines';
   $('liveSearch').textContent = `Search ${live.length} book${live.length === 1 ? '' : 's'}`;
   $('liveSearch').disabled = !live.length || lvSearching;
-  $('liveNone').hidden = !(review && !live.length); $('liveNone').textContent = 'Nothing logged yet. Tap Keep scanning.';
+  $('liveNone').hidden = !review; $('liveNone').textContent = live.length ? 'Fancy or worn lettering can be misread, so check each line against its picture.' : 'Nothing logged yet. Tap Keep scanning.';
 }
 function lvReview(on){
   $('live').classList.toggle('review', on);
@@ -1788,7 +1788,7 @@ async function lvTick(){
     if (run !== lvRun) return;
     const {hint, added} = lvLog(cv, rs);
     $('liveHint').hidden = !hint?.crop; if (hint?.crop) $('liveHintImg').src = hint.crop;
-    lvSay(added ? `Logged ${added} new. Move along the shelf.` : rs.length ? 'Nothing new here. Move along the shelf.' : 'No lettering found. Move closer to the spines.');
+    lvSay(hint ? `${added ? `Logged ${added} new. ` : ''}One needs a closer look.` : added ? `Logged ${added} new. Move along the shelf.` : rs.length ? 'Nothing new here. Move along the shelf.' : 'No lettering found. Move closer to the spines.');
     lvShow();
   } catch { lvSay('Couldn’t read that picture. Hold still to try again.'); lvLast = null; }
   finally { lvBusy = false; }
