@@ -2080,11 +2080,11 @@ async function lvStart(){
   if (!navigator.mediaDevices?.getUserMedia) { lvSay('This browser can’t use the camera here. Open the page in Safari or Chrome.'); return; }
   lvSay('Starting the camera…');
   try {
-    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
+    const s = await openCamera();
     if (run !== lvRun) { s.getTracks().forEach(t => t.stop()); return; }
     lvStream = s; $('lvv').srcObject = s; await $('lvv').play().catch(() => {});
   } catch (e) {
-    if (run === lvRun) lvSay(e?.name === 'NotAllowedError' ? 'Camera access was blocked. Allow it in your browser settings, then try again.' : 'Couldn’t start the camera.');
+    if (run === lvRun) lvSay(cameraTrouble(e));
     return;
   }
   try {
@@ -2292,17 +2292,39 @@ function pnTick(){
   }
   P.lastView = {X, Y, s: L.sharp, v};
 }
+// the back camera, trying simpler requests if the first is refused (some iPhones turn down a size they can't give)
+async function openCamera(){
+  const tries = [
+    {video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false},
+    {video: {facingMode: {ideal: 'environment'}}, audio: false},
+    {video: true, audio: false}];
+  let err;
+  for (const c of tries){
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) { err = e; if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError') break; }
+  }
+  throw err;
+}
+const ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function cameraTrouble(e){
+  if (e?.name === 'NotAllowedError' || e?.name === 'SecurityError')
+    return ios ? 'Camera access is blocked for this site. In Safari, tap the aA (or page) button in the address bar, then Website Settings, and set Camera to Allow. Or go to Settings, Apps, Safari, Camera, and choose Ask or Allow. Then tap Start over.'
+      : 'Camera access is blocked for this site. Allow the camera in your browser’s site settings, then tap Start over.';
+  if (e?.name === 'NotReadableError' || e?.name === 'AbortError') return 'The camera is busy. Close other apps or tabs using it, then tap Start over.';
+  if (e?.name === 'NotFoundError' || e?.name === 'OverconstrainedError') return 'No camera could be found on this device.';
+  return `Couldn’t start the camera (${e?.name || 'unknown error'}). Tap Start over to try again, or use Other ways to add books.`;
+}
 async function pnStart(){
   pnStop(); pnReset(); const run = ++pnRun;
   if (!navigator.mediaDevices?.getUserMedia) { pnSay('This browser can\u2019t use the camera here. Open the page in Safari or Chrome.'); return; }
   pnSay('Starting the camera…');
   try {
-    const s = await navigator.mediaDevices.getUserMedia({video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false});
+    const s = await openCamera();
     if (run !== pnRun || !$('pano').open) { s.getTracks().forEach(t => t.stop()); return; }
     pnStream = s; const v = $('pnv'); v.srcObject = s; await v.play().catch(() => {});
     pnSay('Point at the first books on the shelf.');
     pnTimer = setInterval(pnTick, 90);
-  } catch { pnSay('Couldn\u2019t start the camera. Allow camera access for this site, or use Other ways to add books.'); }
+  } catch (e) { if (run === pnRun) pnSay(cameraTrouble(e)); }
 }
 function pnStop(){
   clearInterval(pnTimer); pnTimer = 0; pnRun++;
