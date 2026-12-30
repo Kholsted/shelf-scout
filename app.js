@@ -1274,6 +1274,7 @@ function render(){
   document.body.classList.toggle('has-results', !none); $('results').hidden = none;
   if (none) return;
   const v = visible(), read = results.filter(isRead);
+  shelfCar();
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
   const row = r => `<article class="book"><a href="#book-${results.indexOf(r)}">${coverImg(r)}
       <span class="binfo"><h3>${esc(r.title)}</h3><span class="au">${esc(r.author || 'Unknown author')}</span>${isRead(r) && r.lib.r ? `<span class="stars" role="img" aria-label="You gave it ${r.lib.r} stars">${stars(r.lib.r)}</span>` : ''}</span>
@@ -1304,6 +1305,29 @@ function render(){
           <button class="ghost" data-look="${mi}">Look it up</button></div>
       </article>`).join('') :
     (v.length ? v.map(row).join('') : empty('Nothing new to you was recognised on these shelves. Check the other tabs, or type in a title under Other ways to add books.'));
+}
+// the shelf as it was seen, scrolling sideways: every book found is outlined where it stands, and the ones
+// matching 60% or more are lit up with their match. Tapping one opens its profile.
+const HOT = 60;
+let carKey = '';
+function shelfCar(){
+  const el = $('shelfcar'), shots = new Map();
+  results.forEach((r, i) => { if (!r.thumb || !r.box) return; if (!shots.has(r.thumb)) shots.set(r.thumb, {label: r.frame, books: []}); shots.get(r.thumb).books.push(i); });
+  if (!shots.size) { el.hidden = true; el.innerHTML = ''; carKey = ''; return; }
+  const hot = results.filter(r => r.box && r.thumb && !isRead(r) && r.score >= HOT).length;
+  const key = [...shots.values()].map(s => s.books.map(i => results[i].key + results[i].score).join()).join('|') + hot;
+  if (key === carKey) return;   // unchanged: keep the scroll position
+  carKey = key;
+  const b = (r, i) => { const x = r.box, on = !isRead(r) && r.score >= HOT;
+    return `<a class="hl${on ? ' hot' : ''}${isRead(r) ? ' rd' : ''}" href="#book-${i}" style="left:${(x.x0*100).toFixed(2)}%;top:${(x.y0*100).toFixed(2)}%;width:${((x.x1-x.x0)*100).toFixed(2)}%;height:${((x.y1-x.y0)*100).toFixed(2)}%" aria-label="${esc(`${r.title}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">${on ? `<b>${r.score}%</b>` : ''}</a>`; };
+  el.innerHTML = `<p class="note carnote">${hot ? `<b>${hot}</b> book${hot === 1 ? '' : 's'} here match${hot === 1 ? 'es' : ''} you ${HOT}% or more, lit up below.` : `Nothing here matches you ${HOT}% or more. Every book found is outlined.`} Scroll along the shelf and tap a book to see it.</p>
+    <div class="car" tabindex="0" aria-label="Your shelf, scrolling sideways">${[...shots].map(([t, s]) =>
+      `<figure class="carf"><img src="${esc(t)}" alt="${esc(s.label)}" draggable="false">${s.books.map(i => b(results[i], i)).join('')}</figure>`).join('')}</div>`;
+  el.hidden = false;
+  // start at the first lit-up book
+  const first = el.querySelector('.hl.hot'), car = el.querySelector('.car'), img = el.querySelector('.carf img');
+  const go = () => { if (first) car.scrollLeft = Math.max(0, first.offsetLeft + first.parentElement.offsetLeft - car.clientWidth/2 + first.offsetWidth/2); };
+  if (img && !img.complete) img.addEventListener('load', go, {once: true}); else go();
 }
 $('filter').onchange = e => { tab = e.target.value; render(); };
 $('clear').onclick = () => {
