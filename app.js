@@ -1740,8 +1740,7 @@ function lvLog(cv, rs){
     const len = ls.reduce((s, l) => s + l.text.length, 0), conf = ls.reduce((s, l) => s + l.conf*l.text.length, 0)/len;
     const old = live.find(e => lvSame(e.text, text));
     const e = old || {id: frame + '/' + strip, conf: 0, sure: false};
-    // sure: read clearly, or read the same way twice
-    if (old && !old.edited) old.sure = true;
+    // sure only when read clearly: reading the same picture twice gives the same mistake, so it proves nothing
     if (!e.edited && conf > e.conf) Object.assign(e, {text, lines, conf, crop: cropSpine(cv, padBox(box)), frame, thumb});
     if (conf >= 88) e.sure = true;
     if (!old) { live.push(e); added++; }
