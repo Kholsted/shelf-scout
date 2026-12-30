@@ -1126,6 +1126,14 @@ async function frames(signal, onFrame, onScan){
         try {
           const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
           await new Promise((ok, bad) => { v.onloadeddata = ok; v.onerror = () => bad(new Error('decode')); });
+          // a video panning along a shelf becomes one shelf picture, like Scan a shelf
+          const pano = await stitchVideo(v, signal, p => onScan?.(p, 'stitch'));
+          if (pano) {
+            const th = document.createElement('canvas'); [th.width, th.height] = fit(pano.width, pano.height, 2400);
+            th.getContext('2d').drawImage(pano, 0, 0, th.width, th.height);
+            const f = {canvas: pano, label: `${media.length>1 ? file.name + ': ' : ''}your shelf picture`, thumb: th.toDataURL('image/jpeg', .75), pano: true};
+            out.push(f); onFrame(f); continue;
+          }
           const dur = v.duration || 0, left = MAXF - out.length;
           // split the whole video into windows and keep the sharpest moment of each: handheld video is mostly blur
           const n = Math.max(1, Math.min(left, Math.round(dur / +$('every').value)));
@@ -1208,7 +1216,7 @@ $('scan').onclick = async () => {
     const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
     st.textContent = 'Pulling frames from your video…';
     const fr = panoNext ? [panoNext] : await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
-      p => { st.textContent = `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
+      (p, kind) => { st.textContent = kind === 'stitch' ? `Stitching your video into one shelf picture… ${Math.round(p*100)}%` : `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
     if (panoNext) { const f = panoNext; panoNext = null; const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; }
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
@@ -2201,9 +2209,9 @@ function pnNorm(a){
   return a.map(v => (v - m)/sd);
 }
 // how far b is shifted from a (b[i] matches a[i + d]); with how well they match (-1..1)
-function pnShift(a, b, R, minOv){
-  let best = 0, bs = -2; const sc = new Map();
-  for (let d = -R; d <= R; d++){
+function pnShift(a, b, R, minOv, c = 0){
+  let best = c, bs = -2; const sc = new Map();
+  for (let d = c - R; d <= c + R; d++){
     let s = 0, n = 0;
     for (let i = Math.max(0, -d), e = Math.min(b.length, a.length - d); i < e; i++) { s += b[i]*a[i + d]; n++; }
     if (n < minOv) continue;
@@ -2214,8 +2222,10 @@ function pnShift(a, b, R, minOv){
   if (l != null && r != null) { const den = l - 2*bs + r; if (den < 0) f = Math.max(-.5, Math.min(.5, .5*(l - r)/den)); }
   return {d: best + f, score: bs};
 }
-function pnReset(){
-  P = {bands: [], ref: null, X: 0, Y: 0, dir: 0, cov: null, cand: null, first: null, lost: 0, last: 0, k: 1, VW: 0, VH: 0, full: false, moved: 0};
+// quiet: stitching an uploaded video, with nothing shown on the camera screen
+function pnReset(quiet = false){
+  P = {bands: [], ref: null, X: 0, Y: 0, dir: 0, cov: null, cand: null, first: null, lost: 0, last: 0, k: 1, VW: 0, VH: 0, full: false, moved: 0, quiet, n: 0, nLost: 0, maxY: 0};
+  if (quiet) return;
   $('pnDone').disabled = true; $('pnStrip').hidden = true; $('pnCoach').hidden = true;
 }
 // copy of the whole view at the size it will have in the shelf picture
@@ -2236,6 +2246,7 @@ function pnBounds(){
 }
 function pnPreview(){
   if (!P.bands.length) return;
+  if (P.quiet) { const B = pnBounds(); if ((B.x1 - B.x0)*(B.y1 - B.y0) > PN_MAXPX) P.full = true; return; }
   const B = pnBounds(), h = 192, s = h/(B.y1 - B.y0), c = $('pnPrev');
   c.width = Math.max(1, Math.round((B.x1 - B.x0)*s)); c.height = h;
   const x = c.getContext('2d'); x.fillStyle = '#111'; x.fillRect(0, 0, c.width, c.height);
@@ -2248,26 +2259,41 @@ function pnPreview(){
 function pnTick(){
   const v = $('pnv');
   if (!pnStream || v.readyState < 2 || !v.videoWidth || P.full) return;
+  pnFeed(v);
+}
+// one moment of the view (the camera, or a frame of an uploaded video): line it up and paste what's new
+function pnFeed(v){
+  const say = P.quiet ? () => {} : pnSay;
+  P.n++;
   if (!P.VW) { P.VW = v.videoWidth; P.VH = v.videoHeight; P.k = Math.min(1, PN_H/P.VH); }
   const L = pnLook(v), m = P.VW/L.W, W = P.VW;
   // tips: too dark, or blurred
   P.sharpMax = Math.max(L.sharp, (P.sharpMax || 0)*.995);
   const tip = L.bright < 35 ? 'Too dark: find more light.' : P.sharpMax && L.sharp < .35*P.sharpMax ? 'Blurry: move more slowly and steadily.' : '';
-  $('pnCoach').hidden = !tip; $('pnCoach').textContent = tip;
-  if (!P.ref) { P.ref = {L, X: 0, Y: 0}; P.first = {c: pnGrab(v), X: 0, Y: 0, s: L.sharp}; pnSay('Now move slowly sideways along the shelf.'); return; }
+  if (!P.quiet) { $('pnCoach').hidden = !tip; $('pnCoach').textContent = tip; }
+  if (!P.ref) { P.ref = {L, X: 0, Y: 0}; P.first = {c: pnGrab(v), X: 0, Y: 0, s: L.sharp}; say('Now move slowly sideways along the shelf.'); return; }
   // where this view sits, from the last key view: sideways first, then up and down
-  const sx = pnShift(P.ref.L.col, L.col, Math.round(L.W*.45), Math.round(L.W*.35));
+  // once moving, the view keeps roughly its speed: look near where it should be, so a look-alike stretch of
+  // shelf further back can't be mistaken for it
+  const vel = P.vel || 0, pred = Math.round((P.last + vel - P.ref.X)/m);
+  const sx = P.dir ? pnShift(P.ref.L.col, L.col, Math.round(L.W*.16), Math.round(L.W*.3), pred)
+                   : pnShift(P.ref.L.col, L.col, Math.round(L.W*.45), Math.round(L.W*.35));
   const sy = pnShift(P.ref.L.row, L.row, Math.round(L.H*.12), Math.round(L.H*.7));
   if (sx.score < .45) {
-    if (++P.lost > 4) pnSay('Lost my place. Move back a little to where you were, then go more slowly.');
+    P.nLost++; P.lost++;
+    // a moment of blur: carry on at the same speed for a little, from this view
+    if (P.dir && P.lost <= 6) { P.last += vel; P.ref = {L, X: P.last, Y: P.ref.Y}; return; }
+    if (P.lost > 4) say('Lost my place. Move back a little to where you were, then go more slowly.');
     return;
   }
   P.lost = 0;
   const X = P.ref.X + sx.d*m, Y = P.ref.Y + sy.d*m;
-  if (Math.abs(X - P.last) > W*.22) pnSay('Slow down a little so the picture stays sharp.');
+  P.vel = P.n > 2 ? .6*vel + .4*(X - P.last) : X - P.last;
+  P.maxY = Math.max(P.maxY, Math.abs(Y));
+  if (Math.abs(X - P.last) > W*.22) say('Slow down a little so the picture stays sharp.');
   P.last = X;
   // a new key view once this one has moved well on, so small errors don't add up frame by frame
-  if (Math.abs(sx.d) > L.W*.2) P.ref = {L, X, Y};
+  if (Math.abs(sx.d) > L.W*.1) P.ref = {L, X, Y};
   if (!P.dir) {
     if (Math.abs(X) < W*.12) { if (L.sharp > P.first.s) P.first = {c: pnGrab(v), X, Y, s: L.sharp}; return; }
     P.dir = Math.sign(X);
@@ -2275,7 +2301,7 @@ function pnTick(){
     const f = P.first;
     if (P.dir > 0) { pnPaste(f, f.X, f.X + W*.65); P.cov = f.X + W*.65; }
     else { pnPaste(f, f.X + W*.35, f.X + W); P.cov = f.X + W*.35; }
-    pnSay('Good. Keep going steadily to the end of the shelf.');
+    say('Good. Keep going steadily to the end of the shelf.');
   }
   P.moved = Math.max(P.moved, (X - P.first.X)*P.dir);
   // this view's middle (35% to 65% across); keep the sharpest view that can carry on from the part already pasted
@@ -2284,6 +2310,8 @@ function pnTick(){
   if (joins && (!P.cand || L.sharp > P.cand.s)) { f.c = pnGrab(v); P.cand = f; }
   // about to lose touch with the pasted part (or a good stretch is waiting): paste the sharpest one
   const gap = P.dir > 0 ? lo > P.cov - W*.05 : hi < P.cov + W*.05;
+  // moving fast, with no sharper view to hand: this one still reaches the pasted part with its outer side
+  if (gap && !P.cand && (P.dir > 0 ? X <= P.cov - W*.02 : X + W >= P.cov + W*.02)) { f.c = pnGrab(v); P.cand = f; }
   const ready = P.cand && (P.dir > 0 ? P.cand.X + W*.65 - P.cov : P.cov - (P.cand.X + W*.35)) > W*.25;
   if (P.cand && (gap || ready)) {
     const c = P.cand; P.cand = null;
@@ -2345,6 +2373,23 @@ function pnFinish(){
   const x = c.getContext('2d'); x.fillStyle = '#1b1b1b'; x.fillRect(0, 0, c.width, c.height);
   for (const b of P.bands) x.drawImage(b.c, Math.round(b.x - B.x0), Math.round(b.y - B.y0));
   return c;
+}
+// an uploaded video panning sideways along a shelf: stitched the same way, a moment every 1/12 s.
+// Returns the shelf picture, or null when the video doesn't pan steadily sideways (it's then read frame by frame).
+async function stitchVideo(v, signal, onStep){
+  const dur = v.duration || 0; if (!dur || !isFinite(dur)) return null;
+  pnReset(true);
+  const seek = t => { v.currentTime = Math.min(t, Math.max(0, dur - .05)); return new Promise(r => v.onseeked = r); };
+  const step = 1/12;
+  for (let t = 0; t < dur && !signal.aborted && !P.full; t += step){
+    await seek(t); pnFeed(v); onStep?.(t/dur);
+  }
+  if (signal.aborted) return null;
+  const W = P.VW, H = P.VH;
+  // a steady sideways pan: went well over a screen-width one way, rarely lost its place, and stayed level
+  const ok = P.dir && P.moved > 1.2*W && P.nLost <= .25*P.n && P.maxY < .35*H;
+  if (!ok) { P = null; return null; }
+  const c = pnFinish(); P = null; return c;
 }
 let panoNext = null;
 $('liveOpen').onclick = () => { $('pano').showModal(); pnStart(); };
