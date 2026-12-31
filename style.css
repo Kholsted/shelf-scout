@@ -476,3 +476,12 @@ body.noir .logo{color:var(--acc)}
 @keyframes fanin{from{opacity:0;transform:translateY(30px) rotate(0)}}
 
 .pwrong{display:block;margin:14px auto 0;min-height:44px;padding:6px 12px;background:none;border:0;color:var(--soft);font:inherit;font-size:.9375rem;font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+
+.mtop{display:grid;grid-template-columns:120px minmax(0,1fr);gap:12px;align-items:start;margin:12px 0 4px}
+.mtop .mlock{width:120px;height:180px;margin:0}
+.mzoom{display:flex;flex-direction:column;min-width:0}
+.mzv{display:block;flex:none;width:100%;height:180px;padding:0;border:0;border-radius:6px;overflow:hidden;background:#000;cursor:zoom-in}
+.mzv canvas{display:block;width:100%;height:100%}
+.mzbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:.8125rem;color:var(--soft)}
+.mzbar button{min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:inherit;font-size:.8125rem;font-weight:600}
+.mzbar button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc)}

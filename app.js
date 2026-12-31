@@ -1971,7 +1971,11 @@ function openMiss(mi){
   $('prof').classList.remove('pro', 'topbuy');
   $('pbuy').innerHTML = '';
   $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
-    <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
+    <div class="mtop">
+      <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
+      ${m.thumb && m.box ? `<div class="mzoom"><button class="mzv" data-m="${mi}" aria-label="Open the whole photo"><canvas id="mzc"></canvas></button>
+        <div class="mzbar"><span>Where you found it</span><button type="button" id="mzturn" aria-pressed="false">\u21bb Turn</button></div></div>` : ''}
+    </div>
     <h1>Not found yet</h1>
     <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>.</p>
     <form id="mform" class="mform"><label for="mq">Is it one of these? If not, fix the text</label>
@@ -1979,9 +1983,34 @@ function openMiss(mi){
       <button type="button" class="mqx" id="mqx" aria-label="Clear the text">\u00d7</button></div></form>
     <ul id="msug" class="msug" aria-live="polite"><li class="msnote">Looking for books that match\u2026</li></ul>
     <p id="mmsg" class="note" aria-live="polite"></p>
-    ${m.thumb ? `<h2>Where you found it</h2>
-    <div class="where"><figure><button class="spot" data-m="${mi}" aria-label="Open the photo">${markedImg(m.thumb, m.box)}</button><figcaption>${esc(m.frame)}. Tap to enlarge</figcaption></figure></div>` : ''}`;
+    ${m.thumb && !m.box ? `<h2>Where you found it</h2>
+    <div class="where"><figure><button class="spot" data-m="${mi}" aria-label="Open the photo"><img src="${esc(m.thumb)}" alt="Your photo"></button><figcaption>${esc(m.frame)}. Tap to enlarge</figcaption></figure></div>` : ''}`;
   $('pclose').onclick = closeProfile;
+  if (m.thumb && m.box) {
+    // a close-up of the spine in your photo, outlined; Turn lays sideways spine text flat
+    const img = new Image(); let turn = 0;
+    const draw = () => {
+      const c = $('mzc'); if (!c || !img.naturalWidth) return;
+      const W = c.clientWidth, H = c.clientHeight, d = devicePixelRatio || 1;
+      c.width = W*d; c.height = H*d;
+      const g = c.getContext('2d'); g.setTransform(d, 0, 0, d, 0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, W, H);
+      const nw = img.naturalWidth, nh = img.naturalHeight, b = m.box;
+      const bx = b.x0*nw, by = b.y0*nh, bw = (b.x1-b.x0)*nw, bh = (b.y1-b.y0)*nh;
+      // the spine with some of its neighbours around it, as big as the box allows
+      const turned = turn !== 0, vw = turned ? H : W, vh = turned ? W : H;
+      const sc = Math.min(vw/(bw*1.9), vh/(bh*1.12));
+      const cx = bx + bw/2, cy = by + bh/2;
+      g.save(); g.translate(W/2, H/2); if (turned) g.rotate(turn*Math.PI/2); g.scale(sc, sc); g.translate(-cx, -cy);
+      g.drawImage(img, 0, 0);
+      g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(0,0,0,.45)';
+      g.fillRect(cx - 4*nw, cy - 4*nh, 8*nw, 4*nh - (cy - by)); g.fillRect(cx - 4*nw, by + bh, 8*nw, 4*nh);
+      g.fillRect(cx - 4*nw, by, 4*nw - (cx - bx), bh); g.fillRect(bx + bw, by, 4*nw, bh);
+      g.lineWidth = 3/sc; g.strokeStyle = getComputedStyle(document.body).getPropertyValue('--acc').trim() || '#bbc191';
+      g.strokeRect(bx, by, bw, bh); g.restore();
+    };
+    img.onload = draw; img.src = m.thumb;
+    $('mzturn').onclick = () => { turn = turn === 0 ? -1 : turn === -1 ? 1 : 0; $('mzturn').setAttribute('aria-pressed', turn !== 0); draw(); };
+  }
   const ta = $('mq'), fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
   let run = 0, tm = 0, guesses = [];
   const show = async () => {
