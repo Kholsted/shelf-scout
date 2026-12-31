@@ -1628,9 +1628,31 @@ let justUnlocked = '';
 const cleanQ = t => t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
 async function unlockMiss(mi, text){
   const m = misses[mi], q = cleanQ(text); if (!m || !q) return null;
-  let doc = (await searchQ(q))[0]; if (doc?.gb) doc = await toOL(doc);
+  let doc = (await searchQ(q))[0];
   if (!doc) { const lq = lineQuery(q, 90); if (lq) doc = (await identify(lq)).doc; }
-  if (!doc) return null;
+  return doc ? placeMiss(mi, doc) : null;
+}
+// books that a spine's text could be: the search's best few, plus what the spine matcher makes of garbled text
+async function missGuesses(text){
+  const q = cleanQ(text); if (!q) return [];
+  // the text as typed, and with misread letters put right ("harry dotter alf biood princi" -> "... potter ... blood prince")
+  await loadDict().catch(() => {});
+  let fq = DICT ? fixQuery(q) : q; if (fq === q && DICT) fq = splitInitials(q);
+  const [a, f, b] = await Promise.all([searchQ(q).catch(() => []), fq !== q ? searchQ(fq).catch(() => []) : [],
+    (async () => { const lq = lineQuery(q, 90); return lq ? (await identify(lq)).doc : null; })().catch(() => null)]);
+  let all = [b, f[0], a[0], ...f.slice(1), ...a.slice(1)];
+  // still little: just the words that are real words, the rest dropped
+  if (all.filter(Boolean).length < 3 && DICT) {
+    const kw = fq.split(' ').filter(w => w.length > 2 && DICT.has(w)).join(' ');
+    if (kw && kw !== q && kw !== fq) all.push(...await searchQ(kw).catch(() => []));
+  }
+  const out = [];
+  for (const d of all) if (d?.title && !out.some(o => o.key === d.key || (norm(o.title) === norm(d.title) && last(o.authors[0]||'') === last(d.authors[0]||'')))) out.push(d);
+  return out.slice(0, 5);
+}
+async function placeMiss(mi, doc){
+  const m = misses[mi]; if (!m || !doc) return null;
+  if (doc.gb) doc = await toOL(doc);
   await learnTaste().catch(() => {});
   let c = results.find(r => r.key === doc.key);
   if (!c) { c = scoreBook(toCand(doc, '', '')); results.push(c); }
@@ -1913,24 +1935,43 @@ function openMiss(mi){
   $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
     <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
     <h1>Not found yet</h1>
-    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>. Fix the text to match the title (and author, if you can see it), then search again.</p>
-    <form id="mform" class="mform"><label for="mq" class="vh">Title and author</label>
-      <input id="mq" value="${esc(cleanQ(m.text))}" autocomplete="off" autocapitalize="words" enterkeyhint="search">
-      <button id="mgo">Search again</button></form>
+    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>.</p>
+    <form id="mform" class="mform"><label for="mq">Is it one of these? If not, fix the text</label>
+      <div class="mqwrap"><textarea id="mq" rows="1" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="search">${esc(cleanQ(m.text))}</textarea>
+      <button type="button" class="mqx" id="mqx" aria-label="Clear the text">\u00d7</button></div></form>
+    <ul id="msug" class="msug" aria-live="polite"><li class="msnote">Looking for books that match\u2026</li></ul>
     <p id="mmsg" class="note" aria-live="polite"></p>
     ${m.thumb ? `<h2>Where you found it</h2>
     <div class="where"><figure><button class="spot" data-m="${mi}" aria-label="Open the photo">${markedImg(m.thumb, m.box)}</button><figcaption>${esc(m.frame)}. Tap to enlarge</figcaption></figure></div>` : ''}`;
   $('pclose').onclick = closeProfile;
-  $('mform').onsubmit = async e => {
-    e.preventDefault(); const q = $('mq').value.trim(); if (!q) return;
-    $('mgo').disabled = true; $('mmsg').textContent = 'Searching…';
-    try {
-      const c = await unlockMiss(mi, q);
-      if (!c) { $('mmsg').textContent = 'Still no match. Try just the title, check the spelling, or add the author\u2019s last name.'; return; }
-      closeProfile(); render();
-    } catch (err) { console.warn('search again', err); $('mmsg').textContent = 'Couldn\u2019t reach the book search. Check your connection.'; }
-    finally { const b = $('mgo'); if (b) b.disabled = false; }
+  const ta = $('mq'), fit = () => { ta.style.height = 'auto'; ta.style.height = ta.scrollHeight + 'px'; };
+  let run = 0, tm = 0, guesses = [];
+  const show = async () => {
+    const q = ta.value.trim(), me = ++run;
+    if (!q) { $('msug').innerHTML = ''; $('mmsg').textContent = 'Type the title, and the author if you can see it.'; return; }
+    $('mmsg').textContent = ''; $('msug').classList.add('busy');
+    let g; try { g = await missGuesses(q); } catch { g = null; }
+    if (me !== run || !$('msug')) return;
+    $('msug').classList.remove('busy'); guesses = g || [];
+    if (!g) { $('msug').innerHTML = ''; $('mmsg').textContent = 'Couldn\u2019t reach the book search. Check your connection.'; return; }
+    if (!g.length) { $('msug').innerHTML = ''; $('mmsg').textContent = 'No matches yet. Try just the title, or add the author\u2019s last name.'; return; }
+    $('msug').innerHTML = g.map((d, k) => `<li><button type="button" class="msb" data-g="${k}">
+      ${d.cover ? `<img src="${esc(coverUrl(d.cover, 'S'))}" alt="" loading="lazy">` : '<span class="msnc"></span>'}
+      <span class="mst"><b>${esc(d.title)}</b><span>${esc([d.authors[0], d.year].filter(Boolean).join(' \u00b7 '))}</span></span><span class="msgo">This one</span></button></li>`).join('');
   };
+  ta.addEventListener('input', () => { fit(); clearTimeout(tm); tm = setTimeout(show, 450); });
+  ta.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(tm); show(); ta.blur(); } });
+  $('mqx').onclick = () => { ta.value = ''; fit(); ta.focus(); show(); };
+  $('mform').onsubmit = e => { e.preventDefault(); clearTimeout(tm); show(); };
+  $('msug').onclick = async e => {
+    const b = e.target.closest('.msb'); if (!b) return;
+    b.disabled = true; b.querySelector('.msgo').textContent = 'Adding\u2026';
+    try { const c = await placeMiss(mi, guesses[+b.dataset.g]); if (c) { closeProfile(); render(); return; } }
+    catch {}
+    b.disabled = false; b.querySelector('.msgo').textContent = 'This one'; $('mmsg').textContent = 'Couldn\u2019t add that one. Check your connection and try again.';
+  };
+  requestAnimationFrame(fit); show();
+
 }
 function closeProfile(){
   if ($('prof').open) $('prof').close();
