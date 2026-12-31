@@ -2174,6 +2174,7 @@ function libMatches(b){
   if (f.type === 'stars') return b.s === 'read' && b.r === f.value;
   return true;
 }
+document.addEventListener('toggle', e => { if (e.target?.id === 'lvauth') store.set('sf-authopen', e.target.open); }, true);
 function setView(v){
   document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib'; $('readview').hidden = v !== 'read';
@@ -2229,9 +2230,10 @@ function renderLibView(){
     ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
     ${missing ? `<p class="lhint">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a>`}</p>` : ''}
   </section>
-  <section><h2>Authors</h2>
+  <details class="lsec" id="lvauth"${store.get('sf-authopen') ? ' open' : ''}><summary><h2>Authors <span class="favcount">${authors.length}</span><i class="lchev" aria-hidden="true"></i></h2>
+    <span class="lpeek">${esc(authors.slice(0, 3).map(([x]) => x).join(', '))}${authors.length > 3 ? '\u2026' : ''}</span></summary>
     ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">\u2665</span>' : ''}</b><span>${o.n} read${o.k ? ` \u00b7 ${(o.r/o.k).toFixed(1)}\u2605` : ''}</span></button>`).join('')}
-  </section>
+  </details>
   <section><h2>Shelves</h2>
     <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
   </section>

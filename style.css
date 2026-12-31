@@ -423,8 +423,8 @@ body.libmode .views{background:#000}
 .lhero .pstats{text-align:center}
 .lhero .dist{margin-top:18px;text-align:left}
 .lhero .drow em{background:var(--acc)}
-#libview section h2{display:flex;align-items:center;gap:10px;font-size:1.25rem;font-weight:750;letter-spacing:-.01em;color:var(--ink);margin:30px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
-#libview section h2::before{content:'';width:4px;height:1.05em;border-radius:2px;background:var(--acc);flex:none}
+#libview section h2,#libview .lsec h2{display:flex;align-items:center;gap:10px;font-size:1.25rem;font-weight:750;letter-spacing:-.01em;color:var(--ink);margin:30px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
+#libview section h2::before,#libview .lsec h2::before{content:'';width:4px;height:1.05em;border-radius:2px;background:var(--acc);flex:none}
 #libview .favcount{margin-left:auto;font-size:.875rem;font-weight:600;color:var(--soft)}
 .lhint{font-size:.9375rem;color:var(--soft);margin:0 0 12px}
 .lhint a{color:var(--acc)}
@@ -485,3 +485,17 @@ body.noir .logo{color:var(--acc)}
 .mzbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;font-size:.8125rem;color:var(--soft)}
 .mzbar button{min-height:36px;padding:4px 12px;border-radius:999px;border:1px solid var(--line);background:rgba(255,255,255,.06);color:var(--ink);font:inherit;font-size:.8125rem;font-weight:600}
 .mzbar button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+
+/* a section you can fold away (Authors in My library) */
+#libview .lsec{display:block}
+#libview .lsec>summary{list-style:none;cursor:pointer;display:block;text-decoration:none;color:var(--ink);min-height:44px;padding:0;margin:0;justify-content:initial}
+#libview .lsec>summary::-webkit-details-marker{display:none}
+#libview .lsec>summary h2{margin-bottom:6px}
+#libview .lpeek{display:block;font-size:.875rem;color:var(--soft);margin:0 0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#libview .lsec[open] .lpeek{display:none}
+#libview .lsec[open]>summary h2{margin-bottom:12px}
+#libview .lsec .favcount{margin-left:auto}
+#libview .lchev{flex:none;width:10px;height:10px;margin:0 6px 4px 14px;border-right:2.5px solid var(--soft);border-bottom:2.5px solid var(--soft);transform:rotate(45deg);transition:transform .25s}
+#libview .lsec[open] .lchev{transform:translateY(5px) rotate(-135deg)}
+#libview .lsec>summary:focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:4px}
+#libview .lsec .lpeek{color:var(--soft)!important;font-weight:400}
