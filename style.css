@@ -402,3 +402,6 @@ body.reading{overflow:hidden}
 .lvkey .k-ok { color: #2f9e44; font-weight: 700; } .lvkey .k-chk { color: #e8890c; font-weight: 700; } .lvkey .k-no { color: #8a8a8a; font-weight: 700; }
 .lvcoach { margin: 6px 0 0; padding: 6px 10px; border-radius: 8px; background: #fff3cd; color: #5c4400; font-size: .9rem; font-weight: 600; }
 #live.review .lvlast, #live.review .lvcoach, #live.review .lvkey { display: none; }
+
+/* the book list is replaced by the carousel */
+#results .show,#results #list{display:none!important}
