@@ -22,7 +22,25 @@ window.ShelfAI = (() => {
     const s = await ready;
     if (!s) throw new Error('Claude isn\'t available here. Open this page on claude.ai, signed in.');
     try { return await s.json(prompt, opts); }
-    catch (e) { if (e?.code === 'cancelled' || e?.name === 'AbortError') throw {code: 'cancelled'}; throw new Error(msg(e)); }
+    catch (e) {
+      if (e?.code === 'cancelled' || e?.name === 'AbortError') throw {code: 'cancelled'};
+      const err = new Error(msg(e)); err.code = e?.code || 'unknown'; err.text = e?.text || ''; throw err;
+    }
+  }
+  // the complete objects of one list in a reply that was cut short: {"books":[{...},{...},{..  -> the first two
+  function salvage(text, key){
+    const i = String(text || '').indexOf('"' + key + '"'); if (i < 0) return [];
+    const out = []; let j = text.indexOf('[', i), depth = 0, start = -1, inStr = false, esc = false;
+    if (j < 0) return [];
+    for (let k = j + 1; k < text.length; k++){
+      const ch = text[k];
+      if (inStr) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') inStr = false; continue; }
+      if (ch === '"') inStr = true;
+      else if (ch === '{') { if (!depth) start = k; depth++; }
+      else if (ch === '}') { depth--; if (!depth && start >= 0) { try { out.push(JSON.parse(text.slice(start, k + 1))); } catch {} start = -1; } }
+      else if (ch === ']' && !depth) break;
+    }
+    return out;
   }
   const slug = s => String(s || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/^(the|a|an)\s+/, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const lastName = a => { const p = slug(a).split(' '); return p[p.length - 1] || ''; };
@@ -93,7 +111,13 @@ For any spine or cover where you can see some lettering but can't tell which boo
 Ignore price stickers, shelf labels, signs and publisher logos. Never invent books.
 Reply with only JSON: {"books":[{"frame":1,"title":"The Left Hand of Darkness","author":"Ursula K. Le Guin","confidence":"high","box":[0.31,0.08,0.36,0.93]}],"unread":[{"frame":1,"text":"HARRY POT","box":[0.5,0.1,0.55,0.9]}]}`;
   }
-  const read = (blobs, signal) => ask(readPrompt(blobs.length), {images: blobs, signal});
+  async function read(blobs, signal){
+    try { return await ask(readPrompt(blobs.length), {images: blobs, signal}); }
+    catch (e) {   // an answer cut off by the length limit still has every book written before the cut
+      if (e?.code === 'invalid_json' && e.text) { const books = salvage(e.text, 'books'); if (books.length) return {books, unread: salvage(e.text, 'unread'), cut: true}; }
+      throw e;
+    }
+  }
 
   // ranking what was found against the reader's Goodreads history
   function taste(lib, isFav){

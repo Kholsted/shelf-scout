@@ -1432,23 +1432,18 @@ $('scan').onclick = async () => {
 let aiTook = 0;
 async function aiScan(fr, st, setP, signal){
   const t0 = Date.now(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .85));
-  const tasteText = AI.taste(library, isFav), per = AI.maxImg;
+  const per = AI.maxImg;
   const found = new Map(), raw = [], cvs = new Map(), rankc = {high: 3, medium: 2, low: 1};
   misses = []; results = []; tab = 'new';
-  // a picture as Claude gets it: a phone photo in two overlapping halves (twice the detail on each spine),
-  // a long shelf picture in overlapping slices; each at most 1600 px, which is what Claude reads at
+  // a picture as Claude gets it: a photo whole, a long shelf picture in overlapping slices; each at most 1600 px
   const cut = (cv, sx, sy, sw, sh) => { const k = Math.min(1, 1600/Math.max(sw, sh)), c = document.createElement('canvas');
     c.width = Math.round(sw*k); c.height = Math.round(sh*k); c.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, c.width, c.height); return c; };
   async function slices(f){
-    const cv = f.canvas || await loadImage(f.file, 3200); cvs.set(f, cv);
+    const cv = f.canvas || await loadImage(f.file, 1600); cvs.set(f, cv);
     const W = cv.width, H = cv.height, out = [];
     if (W/H > 2.2) {   // a long shelf picture
       const tw = Math.round(1.6*H), n = Math.ceil((W - tw)/(tw*.8)) + 1;
       for (let k = 0; k < n; k++){ const x0 = Math.round(k*(W - tw)/(n - 1)); out.push({f, ox: x0/W, ow: tw/W, oy: 0, oh: 1, c: cut(cv, x0, 0, tw, H)}); }
-    } else if (Math.max(W, H) >= 1800) {   // a photo: two halves along its long side, overlapping by a sixth
-      const s = .58;
-      if (W >= H) for (const o of [0, 1 - s]) out.push({f, ox: o, ow: s, oy: 0, oh: 1, c: cut(cv, o*W, 0, s*W, H)});
-      else for (const o of [0, 1 - s]) out.push({f, ox: 0, ow: 1, oy: o, oh: s, c: cut(cv, 0, o*H, W, s*H)});
     } else out.push({f, ox: 0, ow: 1, oy: 0, oh: 1, c: cut(cv, 0, 0, W, H)});
     for (const u of out) { u.blob = await jpg(u.c); u.c = null; }
     cvs.set(f, shrink(cv, f.pano ? 4000 : 1800)); f.canvas = null;   // a smaller copy is enough for the close-ups
@@ -1464,36 +1459,35 @@ async function aiScan(fr, st, setP, signal){
     const cl = v => Math.min(1, Math.max(0, v));
     return {x0: cl(u.ox + x0*u.ow), y0: cl(u.oy + y0*u.oh), x1: cl(u.ox + x1*u.ow), y1: cl(u.oy + y1*u.oh)};
   };
-  // pictures are cut while the first ones are already with Claude; three requests at a time
+  // pictures are prepared while the first ones are already with Claude; two requests at a time (what Claude pages run at once)
   const q = [], waiting = []; let prepped = false, nb = 0, done = 0, failed = 0;
   const put = b => { nb++; q.push(b); waiting.splice(0).forEach(w => w()); };
   const take = async () => { while (!q.length && !prepped) await new Promise(r => waiting.push(r)); return q.shift(); };
-  const say = () => { st.textContent = `Claude is reading your shelves… ${found.size} book${found.size === 1 ? '' : 's'} found so far`; setP(.05 + (nb ? done/nb : 0)*.9); };
-  const show = () => { results = [...found.values()].sort((a, b) => b.score - a.score); render(); };
+  let lastErr = null;
+  const say = () => { st.textContent = `Claude is reading your shelves… ${found.size} book${found.size === 1 ? '' : 's'} found so far`; setP(.05 + (nb ? done/nb : 0)*.8); };
   const work = async b => {
     try {
-      const r = await AI.scan(b.map(u => u.blob), tasteText, signal);
-      for (const x of r.books){
-        const u = b[x.frame - 1] || b[0], f = u.f, d = AI.doc({title: x.title, author: x.author, year: x.year, genres: x.genres}), old = found.get(d.key);
-        if (old && rankc[x.confidence] <= rankc[old.conf]) continue;
+      const r = await AI.read(b.map(u => u.blob), signal);
+      for (const x of (Array.isArray(r?.books) ? r.books : [])){
+        if (!x?.title) continue;
+        const u = b[(+x.frame || 1) - 1] || b[0], f = u.f, d = AI.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
+        if (old && rankc[conf] <= rankc[old.conf]) continue;
         const c = toCand(d, f.label, f.thumb), box = toBox(x.box, u);
         if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
-        c.read = d.title; c.conf = x.confidence;
-        if (x.score != null) Object.assign(c, {score: x.score, why: x.why ? [x.why] : [], hits: goodSubjects(d.subjects).slice(0, 3)}); else scoreBook(c);
-        if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
+        c.read = d.title; c.conf = conf;
         found.set(d.key, c);
       }
-      for (const x of r.unread) { const u = b[x.frame - 1] || b[0]; raw.push({text: x.text.trim(), f: u.f, box: toBox(x.box, u)}); }
+      for (const x of (Array.isArray(r?.unread) ? r.unread : [])) { const text = String(x?.text || '').trim(); if (!text) continue; const u = b[(+x.frame || 1) - 1] || b[0]; raw.push({text, f: u.f, box: toBox(x.box, u)}); }
     } catch (e) {
       if (e?.code === 'cancelled' || signal.aborted) throw {code: 'cancelled'};
-      if (/limit|sign in|allowed|available/i.test(e?.message || '')) throw e;
-      failed++;
+      if (['rate_limited', 'not_granted', 'session_expired', 'sampling_disabled', 'images_unavailable'].includes(e?.code) || /available here/.test(e?.message || '')) throw e;
+      failed++; lastErr = e;
     }
     b.forEach(u => u.f.el?.classList.add('done'));
-    done++; say(); if (found.size) show();   // books appear as each answer comes in
+    done++; say();
   };
   say();
-  const workers = [0, 1, 2].map(async () => { for (let b; (b = await take()) && !signal.aborted;) await work(b); });
+  const workers = [0, 1].map(async () => { for (let b; (b = await take()) && !signal.aborted;) await work(b); });
   let buf = [];
   try {
     for (const f of fr){
@@ -1504,7 +1498,7 @@ async function aiScan(fr, st, setP, signal){
   } finally { prepped = true; waiting.splice(0).forEach(w => w()); }
   await Promise.all(workers);
   if (signal.aborted) throw {code: 'cancelled'};
-  if (!found.size && !raw.length && failed) throw new Error('Claude couldn\'t read those pictures. Try again.');
+  if (!found.size && !raw.length && failed) throw new Error(`Claude couldn't read those pictures (${lastErr?.code || 'error'}: ${lastErr?.message || ''}). Try again.`);
   const cands = [...found.values()];
   // lettering Claude saw but couldn't name: once each, and not when it's part of a book that was found
   const known = new Set(cands.flatMap(c => [...words(c.title), ...words(c.author)]));
@@ -1521,6 +1515,21 @@ async function aiScan(fr, st, setP, signal){
   }
   out.forEach(m => delete m._w); cands.forEach(c => delete c.gb);
   cvs.clear(); fr.forEach(f => f.canvas = null);
+  // Claude ranks what it found against your Goodreads history in one short request; the app's own scoring covers anything it skips
+  if (cands.length) {
+    st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your reading…`; setP(.9);
+    try {
+      for (const p of await AI.rank(cands.slice(0, 250), library, isFav, signal)){
+        const c = cands[p.id]; if (!c) continue;
+        Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
+        if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
+      }
+    } catch (e) { if (e?.code === 'cancelled') throw e; }
+    for (const c of cands){
+      if (c.score == null) scoreBook(c);
+      if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
+    }
+  }
   aiTook = Math.round((Date.now() - t0)/100)/10;
   return {cands, misses: out};
 }
