@@ -216,7 +216,9 @@ function parseCsv(file){
   Papa.parse(file, {header:true, skipEmptyLines:true, complete: res => {
     const rows = res.data.filter(r => r.Title);
     if (!rows.length || !('Exclusive Shelf' in rows[0])) { $('libStatus').innerHTML = '<span class="err">That doesn\'t look like a Goodreads export. Look for goodreads_library_export.csv.</span>'; return; }
-    const fresh = rows.map(r => ({t:r.Title.trim(), a:(r.Author||'').trim(), r:+r['My Rating']||0, s:r['Exclusive Shelf']||'', sh:(r.Bookshelves||'').trim()}));
+    const isbnOf = r => { const d13 = String(r.ISBN13 || '').replace(/\D/g, ''), d10 = String(r.ISBN || '').replace(/[^\dX]/gi, '');
+      return d13.length === 13 ? d13 : d10.length === 10 ? isbn10to13(d10) : ''; };
+    const fresh = rows.map(r => ({t:r.Title.trim(), a:(r.Author||'').trim(), r:+r['My Rating']||0, s:r['Exclusive Shelf']||'', sh:(r.Bookshelves||'').trim(), i:isbnOf(r)}));
     // keep the hearts you set here
     for (const b of fresh){ const o = (library||[]).find(x => norm(x.t) === norm(b.t)); if (o && o.f !== undefined) b.f = o.f; }
     const extra = (library||[]).filter(o => !fresh.some(f => norm(f.t)===norm(o.t)));
@@ -1893,12 +1895,18 @@ async function openProfile(i){
 let profObs = null;
 const tintCache = new Map();
 function tintProfile(r){
-  const pr = $('prof'), set = t => { if (!t) { ['--pacc','--ponacc','--pbase'].forEach(k => pr.style.removeProperty(k)); return; }
-    pr.style.setProperty('--pacc', t.acc); pr.style.setProperty('--ponacc', t.on); pr.style.setProperty('--pbase', t.base); };
-  const src = r.cover ? coverUrl(r.cover, 'S') : r.crop;
-  set(null); if (!src) return;
-  if (tintCache.has(src)) return set(tintCache.get(src));
+  const pr = $('prof'), src = r.cover ? coverUrl(r.cover, 'S') : r.crop;
+  applyTint(pr, null); if (!src) return;
+  coverTint(src, t => { if ($('prof').open) applyTint(pr, t); });
+}
+function applyTint(el, t){
+  if (!t) { ['--pacc','--ponacc','--pbase'].forEach(k => el.style.removeProperty(k)); return; }
+  el.style.setProperty('--pacc', t.acc); el.style.setProperty('--ponacc', t.on); el.style.setProperty('--pbase', t.base);
+}
+function coverTint(src, done){
+  if (tintCache.has(src)) return done(tintCache.get(src));
   const im = new Image(); im.crossOrigin = 'anonymous';
+  im.onerror = () => { tintCache.set(src, null); done(null); };
   im.onload = () => {
     try {
       const c = document.createElement('canvas'); c.width = 24; c.height = 36;
@@ -1917,8 +1925,8 @@ function tintProfile(r){
         t = {acc: `hsl(${Math.round(viv.h*360)} ${Math.round(s*100)}% ${Math.round(l*100)}%)`, on: lum > .62 ? '#111' : '#fff',
              base: hasHue ? `hsl(${Math.round((bh + .5)*30)} 45% 24%)` : `hsl(${Math.round(viv.h*360)} 35% 20%)`};
       }
-      tintCache.set(src, t); if ($('prof').open) set(t);
-    } catch { tintCache.set(src, null); }
+      tintCache.set(src, t); done(t);
+    } catch { tintCache.set(src, null); done(null); }
   };
   im.src = src;
 }
@@ -1987,6 +1995,32 @@ function route(){
 addEventListener('hashchange', route);
 
 // ---------- my library page ----------
+// covers for your books: from the ISBN in the Goodreads export, or looked up by title and author (kept)
+const libCov = store.get('sf-libcov') || {};
+const libCoverSrc = (b, size='M') => { const k = bookKey(b.t, b.a);
+  return b.i ? `https://covers.openlibrary.org/b/isbn/${b.i}-${size}.jpg?default=false` : libCov[k] ? coverUrl(libCov[k], size) : ''; };
+function libCoverImg(b, cls, size='M'){
+  const k = bookKey(b.t, b.a), src = libCoverSrc(b, size), nc = `<span class="${cls} nocover" data-lk="${esc(k)}" aria-hidden="true">${esc(cleanTitle(b.t).slice(0, 40))}</span>`;
+  return src ? `<img class="${cls}" data-lk="${esc(k)}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=this.dataset.nc" data-nc="${esc(nc)}">` : nc;
+}
+let libCovBusy = false;
+async function fillLibCovers(books){
+  if (libCovBusy) return;
+  const todo = books.filter(b => !b.i && !(bookKey(b.t, b.a) in libCov)).slice(0, 24);
+  if (!todo.length) return;
+  libCovBusy = true;
+  await Promise.all(todo.map(b => olq(async () => {
+    const k = bookKey(b.t, b.a);
+    try {
+      const d = (await olSearch(`title=${enc(cleanTitle(b.t))}${b.a ? `&author=${enc(last(b.a))}` : ''}`, 3)).find(d => d.cover);
+      libCov[k] = d ? d.cover : 0;
+      if (d) document.querySelectorAll(`#libview [data-lk="${CSS.escape(k)}"]`).forEach(el => {
+        const cls = [...el.classList].filter(c => c !== 'nocover').join(' '), t = document.createElement('template');
+        t.innerHTML = libCoverImg(b, cls).trim(); el.replaceWith(t.content.firstChild); });
+    } catch {}
+  })));
+  store.set('sf-libcov', libCov); libCovBusy = false;
+}
 const lv = {filter: null, q: '', sort: 'rating', more: false, finding: '', msg: ''};
 const EXCL = {'read': 'Read', 'currently-reading': 'Reading now', 'to-read': 'Want to read'};
 function libShelves(b){ return [b.s, ...(b.sh || '').split(',').map(x => x.trim()).filter(Boolean)].filter((x, i, a) => x && a.indexOf(x) === i); }
@@ -2005,6 +2039,7 @@ function libMatches(b){
 function setView(v){
   document.querySelectorAll('.views button').forEach(b => { const on = b.dataset.view === v; b.classList.toggle('on', on); on ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'); });
   $('scanview').hidden = v !== 'scan'; $('libview').hidden = v !== 'lib'; $('readview').hidden = v !== 'read';
+  document.body.classList.toggle('libmode', v === 'lib');
   scrollTo(0, 0);
   if (v === 'lib') renderLibView();
   if (v === 'read') window.ShelfReader?.show();
@@ -2034,37 +2069,43 @@ function renderLibView(){
   const sorters = {rating: (a,b) => (isFav(b)-isFav(a)) || (b.r-a.r) || a.t.localeCompare(b.t), title: (a,b) => cleanTitle(a.t).localeCompare(cleanTitle(b.t)), author: (a,b) => last(a.a).localeCompare(last(b.a))};
   const list = library.filter(libMatches).sort(sorters[lv.sort]), shown = lv.more ? list : list.slice(0, 40);
   const fl = lv.filter ? `<div class="active">Showing: <b>${esc(lv.filter.label)}</b> <button class="ghost" data-clear>× Clear</button></div>` : '';
+  const top = favs[0] || rated.slice().sort((a, b) => b.r - a.r)[0] || library[0];
+  const fanned = (favs.length ? favs : rated.slice().sort((a, b) => b.r - a.r)).slice(0, 3);
+  const bgSrc = top ? libCoverSrc(top) : '';
+  const stat = (b, s) => `<div><b>${b}</b><small>${s}</small></div>`;
+  const lrow = b => `<div class="lrow2">${libCoverImg(b, 'lcov', 'S')}<div class="lrt"><b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span>${b.r ? `<span class="stars">${stars(b.r)}</span>` : `<span class="lshelf">${esc(shelfName(b.s))}</span>`}</div>${heart(b)}</div>`;
   el.innerHTML = `
-  <div class="panel lvtop">
-    <h1>My library</h1>
-    <div class="stats big"><div><b>${read.length}</b><span>read</span></div><div><b>${avg}★</b><span>average</span></div><div><b>${favs.length}</b><span>favourites</span></div><div><b>${library.filter(b => b.s === 'to-read').length}</b><span>want to read</span></div><div><b>${library.filter(b => b.s === 'currently-reading').length}</b><span>reading now</span></div></div>
-    <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}★</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
+  <div class="lhero">
+    ${bgSrc ? `<div class="pbg" style="background-image:url('${esc(bgSrc)}')" aria-hidden="true"></div>` : ''}
+    ${fanned.length ? `<div class="lfan" aria-hidden="true">${fanned.map((b, k) => `<span style="--k:${k - (fanned.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('')}</div>` : ''}
+    <h1>My library</h1><p class="au">${library.length} books from Goodreads</p>
+    <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
+    <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
-  <div class="lvgrid">
-    <div class="panel" id="lvfav"><h2>♥ Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
-      <p class="hint">Your top ${MAXFAV}. They count double a 5★ book in your match %. ${favs.length ? 'Tap ♥ to remove one, ♡ on a book below to add one.' : 'Tap ♡ next to any book below to add one. A Goodreads shelf named “favorites” is picked up automatically.'}</p>
-      ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
-      ${favs.map(row).join('')}
-    </div>
-    <div class="panel"><h2>Genres</h2>
-      ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="hint">No genres yet.</p>'}
-      ${missing ? `<p class="note">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a> (looks each up on Open Library).`}</p>` : ''}
-    </div>
-    <div class="panel"><h2>Authors</h2>
-      ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">♥</span>' : ''}</b><span>${o.n} read${o.k ? ` · ${(o.r/o.k).toFixed(1)}★` : ''}</span></button>`).join('')}
-    </div>
-    <div class="panel"><h2>Shelves</h2>
-      <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
-    </div>
-  </div>
-  <div class="panel" id="lvbooks"><h2>Books</h2>
+  <section id="lvfav"><h2>Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
+    <p class="lhint">They count double a 5\u2605 book in your match %. ${favs.length < MAXFAV ? 'Tap \u2661 on any book below to add one.' : 'Tap \u2665 to remove one.'}</p>
+    ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
+    <div class="lfavs">${favs.map(b => `<div class="lfav">${libCoverImg(b, 'lfcov')}${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${Array.from({length: MAXFAV - favs.length}, () => `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Empty</b></div>`).join('')}</div>
+  </section>
+  <section><h2>Genres</h2>
+    ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
+    ${missing ? `<p class="lhint">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a>`}</p>` : ''}
+  </section>
+  <section><h2>Authors</h2>
+    ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">\u2665</span>' : ''}</b><span>${o.n} read${o.k ? ` \u00b7 ${(o.r/o.k).toFixed(1)}\u2605` : ''}</span></button>`).join('')}
+  </section>
+  <section><h2>Shelves</h2>
+    <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
+  </section>
+  <section id="lvbooks"><h2>Books <span class="favcount">${list.length}</span></h2>
     <div class="lvtools"><input type="text" id="lvq" placeholder="Search your books" value="${esc(lv.q)}" aria-label="Search your books">
       <select id="lvsort" aria-label="Sort"><option value="rating"${lv.sort==='rating'?' selected':''}>Favourites &amp; rating</option><option value="title"${lv.sort==='title'?' selected':''}>Title</option><option value="author"${lv.sort==='author'?' selected':''}>Author</option></select></div>
     ${fl}
-    <p class="note">${list.length} book${list.length === 1 ? '' : 's'}</p>
-    <div id="lvlist">${shown.map(row).join('')}</div>
+    <div id="lvlist">${shown.map(lrow).join('')}</div>
     ${list.length > shown.length ? `<button class="ghost" data-more>Show all ${list.length}</button>` : ''}
-  </div>`;
+  </section>`;
+  if (top) { const src = libCoverSrc(top, 'S'); if (src) coverTint(src, t => applyTint(el, t)); }
+  fillLibCovers([...favs, ...fanned, ...shown]);
 }
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;

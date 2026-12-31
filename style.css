@@ -405,3 +405,52 @@ body.reading{overflow:hidden}
 
 /* the book list is replaced by the carousel */
 #results .show,#results #list{display:none!important}
+
+/* ---------- my library: black, like the book profile ---------- */
+body.libmode{background:#000}
+body.libmode #libview{--bg:#000;--ink:#f3efe6;--soft:#b9b3a8;--line:rgba(255,255,255,.13);--edge:rgba(255,255,255,.25);--acc:var(--pacc,#bbc191);--onacc:var(--ponacc,#211810);color:var(--ink);color-scheme:dark;padding-top:0}
+body.libmode .views{background:#000}
+.lhero{position:relative;margin:0 -24px;padding:34px 24px 8px;text-align:center;isolation:isolate;overflow-x:clip}
+.lhero .pbg{top:-6%}
+.lhero::before{content:'';position:absolute;left:0;right:0;top:0;height:560px;z-index:-1;background:linear-gradient(rgba(0,0,0,0) 20%,#000 88%)}
+.lfan{position:relative;height:228px;margin:0 auto 18px;width:280px}
+.lfan span{position:absolute;left:50%;top:0;width:138px;height:207px;margin-left:-69px;transform:translateX(calc(var(--k)*82px)) rotate(calc(var(--k)*7deg)) translateY(calc(var(--k)*var(--k)*10px));z-index:calc(10 - var(--k)*var(--k))}
+.lfan span:nth-child(2){z-index:20}
+.lfcov{display:block;width:100%;height:100%;object-fit:cover;border-radius:5px;box-shadow:0 22px 44px rgba(0,0,0,.75),0 0 0 1px rgba(255,255,255,.08);background:#1b1b1b}
+.lfcov.nocover{display:flex;align-items:center;justify-content:center;padding:10px;font-size:.8125rem;font-weight:700;color:var(--soft);text-align:center;line-height:1.25}
+#libview .lhero h1{font-size:2.125rem;margin:0}
+.lhero .au{color:var(--soft);margin:4px 0 0}
+.lhero .pstats{text-align:center}
+.lhero .dist{margin-top:18px;text-align:left}
+.lhero .drow em{background:var(--acc)}
+#libview section h2{display:flex;align-items:center;gap:10px;font-size:1.25rem;font-weight:750;letter-spacing:-.01em;color:var(--ink);margin:30px 0 12px;padding-top:24px;border-top:1px solid var(--line)}
+#libview section h2::before{content:'';width:4px;height:1.05em;border-radius:2px;background:var(--acc);flex:none}
+#libview .favcount{margin-left:auto;font-size:.875rem;font-weight:600;color:var(--soft)}
+.lhint{font-size:.9375rem;color:var(--soft);margin:0 0 12px}
+.lhint a{color:var(--acc)}
+.lfavs{display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -24px;padding:4px 24px 8px;scrollbar-width:none}
+.lfavs::-webkit-scrollbar{display:none}
+.lfav{position:relative;flex:none;width:112px;scroll-snap-align:start}
+.lfav .lfcov{height:168px}
+.lfav b{display:block;margin-top:8px;font-size:.875rem;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.lfav>span:last-child{display:block;font-size:.8125rem;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lfav .heart{position:absolute;top:6px;right:6px;width:34px;height:34px;min-height:0;border-radius:50%;background:rgba(0,0,0,.6);font-size:1.1rem;display:grid;place-items:center}
+.lfav.empty b{color:var(--soft);font-weight:500}
+.lempty{display:flex!important;align-items:center;justify-content:center;border:1.5px dashed var(--edge);background:none!important;box-shadow:none!important;font-size:1.8rem;color:var(--soft)}
+#libview .tab{min-height:38px;padding:4px 12px;font-size:.8125rem;border-color:var(--line);background:rgba(255,255,255,.06);color:var(--soft)}
+#libview .tab.on{background:var(--acc);border-color:var(--acc);color:var(--onacc)}
+#libview .arow{border-color:var(--line);color:var(--ink)}
+#libview .arow span{font-size:.875rem}
+.lrow2{display:grid;grid-template-columns:44px minmax(0,1fr) 44px;gap:14px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.lcov{display:block;width:44px;height:66px;object-fit:cover;border-radius:3px;background:#1b1b1b}
+.lcov.nocover{display:flex;align-items:center;justify-content:center;padding:3px;font-size:.5rem;color:var(--soft);text-align:center;overflow:hidden;line-height:1.1}
+.lrt{min-width:0;display:flex;flex-direction:column;gap:1px}
+.lrt b{font-weight:650;line-height:1.3}
+.lrt>span{font-size:.875rem;color:var(--soft)}
+.lrt .stars{color:var(--acc);font-size:.8125rem;letter-spacing:.05em}
+.lshelf{font-size:.8125rem!important}
+#libview .lvtools input,#libview .lvtools select{background:rgba(255,255,255,.07);border-color:var(--line);color:var(--ink)}
+#libview .active{color:var(--soft)}
+#libview .heart.on{color:#ff6b6b}
+.lhero .drow{min-height:30px}
+body.libmode .views{border-top-color:rgba(255,255,255,.1)}
