@@ -4,6 +4,8 @@
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const enc = encodeURIComponent;
+// in the Claude artifact, Claude answers what this edition otherwise asks the internet (see ai.js)
+const AI = window.ShelfAI || null;
 // Lists of results share their photos (a shelf picture can be shared by every book found in it): each photo is
 // saved once, beside the list, and the list points to it. If space still runs out, the list is saved without photos.
 const PACKED = new Set(['sf-results', 'sf-misses']);
@@ -107,6 +109,7 @@ const olq = pool(6);    // Open Library answers most searches in well under a se
 const dropForeign = docs => { for (let i = docs.length-1; i >= 0; i--) if (/\((german|french|spanish|italian|portuguese|japanese|chinese|russian|dutch|polish|korean|turkish|swedish) edition\)/i.test(docs[i].title)) docs.splice(i, 1); };
 const FOREIGN = new Set('le la les des du un une qui que je moi et est pas au aux der die das und ein eine ist nicht el los las del y una por con il lo gli della di che non em os da do não'.split(' '));
 async function olSearch(params, limit=8){
+  if (AI) return AI.search(AI.describe(params), limit);
   const ck = limit===8 ? params : params+'#'+limit;
   if (olCache[ck]) return olCache[ck];
   let r;
@@ -136,6 +139,7 @@ async function olSearch(params, limit=8){
 // a book first published in another language is filed under that title ("Moi qui n'ai pas connu les hommes");
 // the English edition's title is the one on the spine. Asked only when needed: it makes searches slower
 async function englishTitles(query){
+  if (AI) return {};
   const ck = 'eng|' + query;
   if (!olCache[ck]) {
     const r = await fetch(`${OL}/search.json?q=${enc(query)}&limit=10&lang=en&fields=key,title,editions,editions.title,editions.language`);
@@ -158,6 +162,7 @@ async function englishTitles(query){
 const GB = 'https://www.googleapis.com/books/v1/volumes';
 let gbOffUntil = store.get('sf-gboff') || 0;
 async function gbSearch(q, limit=10){
+  if (AI) { const m = q.match(/^isbn:(\S+)/); return AI.search(AI.describe(m ? 'isbn=' + m[1] : 'q=' + enc(q.replace(/\b(intitle|inauthor):/g, ' ').trim())), limit); }
   const ck = 'gb|' + q + '|' + limit;
   if (olCache[ck]) return olCache[ck];
   if (Date.now() < gbOffUntil) throw new Error('Google Books resting');
@@ -183,6 +188,7 @@ async function searchQ(q, limit=8){
 }
 // a book Google found, as Open Library has it: Open Library has the subjects, editions and descriptions the rest uses
 async function toOL(d){
+  if (AI) return d;
   if (!d?.gb) return d;
   const ck = 'gbol|' + d.key;
   if (!(ck in olCache)) {
@@ -197,17 +203,24 @@ async function toOL(d){
   }
   return olCache[ck] || {...d, ed: 5};   // not on Open Library: keep Google's record
 }
-async function olGet(path){ const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
+async function olGet(path){ if (AI) throw new Error('offline'); const r = await fetch(OL + path + '.json'); if (!r.ok) throw new Error('Open Library ' + r.status); return r.json(); }
 // the book's cover; with no cover (or one that fails to load), the spine as it was seen, else a plain block with the title
 function coverImg(r, size='M', cls='bcover'){
   const src = r.cover ? coverUrl(r.cover, size) : '', alt = esc(`Cover of ${r.title}`);
   const fall = r.crop || '', tag = ` data-ck="${esc(r.key || '')}" data-cs="${size}" data-cc="${cls}"`;
+  if (AI && !src) return genCover(r.title, r.author, cls, tag);
   if (!src && !fall) return `<span class="${cls} nocover" aria-hidden="true"${tag}>${esc(r.title.slice(0, 40))}</span>`;
   return `<img class="${cls}${src ? '' : ' spinecov'}"${tag} src="${esc(src || fall)}" alt="${alt}" loading="lazy" decoding="async"${src && fall ? ` data-fall="${esc(fall)}"` : ''} onerror="if(this.dataset.fall){this.src=this.dataset.fall;this.classList.add('spinecov');this.removeAttribute('data-fall')}else{this.replaceWith(Object.assign(document.createElement('span'),{className:'${cls} nocover',textContent:this.alt.replace(/^Cover of /,'')}))}">`;
+}
+// Claude edition: pages inside Claude can't load covers from other sites, so each book gets a made one, its colour from the title
+function genCover(title, author, cls, tag = ''){
+  const h = [...String(title)].reduce((a, c) => (a*31 + c.charCodeAt(0)) >>> 0, 7) % 360;
+  return `<span class="${cls} nocover gen" style="--gh:${h}" aria-hidden="true"${tag}><b>${esc(cleanTitle(String(title)).slice(0, 60))}</b>${author ? `<small>${esc(author)}</small>` : ''}</span>`;
 }
 // books found without a cover: look one up (Open Library by title and author, then Google Books) and swap it in
 const coverTried = new Set();
 async function fillCovers(list){
+  if (AI) return;   // pages inside Claude can't load pictures from other sites
   const todo = list.filter(r => !r.cover && r.key && !coverTried.has(r.key)).slice(0, 20);
   if (!todo.length) return;
   todo.forEach(r => coverTried.add(r.key));
@@ -337,7 +350,11 @@ function learnTaste(onProg){
     const lib = library || [];
     const pick = lib.filter(b => weight(b)!==0).sort((a,b) => Math.abs(weight(b))-Math.abs(weight(a))).slice(0,70);
     let done = 0;
-    await Promise.all(pick.map(b => olq(async () => { await subjFor(b); onProg?.(++done, pick.length); })));
+    if (AI) {   // Claude gives every book's genres in one go
+      const need = pick.filter(b => !subjCache[bookKey(b.t,b.a)]);
+      if (need.length) { onProg?.(0, pick.length); try { Object.assign(subjCache, await AI.subjects(need.map(b => ({k: bookKey(b.t,b.a), t: b.t, a: b.a})))); } catch {} }
+      onProg?.(pick.length, pick.length);
+    } else await Promise.all(pick.map(b => olq(async () => { await subjFor(b); onProg?.(++done, pick.length); })));
     store.set('sf-subj', subjCache);
     const A = {}, S = {}, Sx = {}, Fx = {}; let n = 0;
     for (const b of lib){
@@ -867,6 +884,7 @@ const fixQuery = q => q.split(' ').map(w => fixWord(w) || w).join(' ');
 // initials glued to a name ("jrrtolkien", "jkrowling"): split off, so the name can be found
 const splitInitials = q => q.split(' ').map(w => { const m = /^([b-df-hj-np-tv-z]{1,3})([a-z]{5,})$/.exec(w); return m && DICT?.has(m[2]) && !DICT.has(w) ? m[1] + ' ' + m[2] : w; }).join(' ');
 async function identify(query, scoreQ = query, fixed = false){
+  if (AI) { const d = (await AI.search(AI.describe('q=' + enc(query)), 3))[0] || null; return {doc: d, au: !!d, authors: [], strength: d ? 5 : 0}; }
   const r = await identify0(query, scoreQ);
   if (r.doc || fixed) return r;
   // nothing found: try again with initials split off names, then with one-letter misreadings put right too.
@@ -1295,6 +1313,7 @@ async function frames(signal, onFrame, onScan){
 
 // ---------- Goodreads screenshots ----------
 async function readShots(imgs){
+  if (AI) return aiShots(imgs);
   const st = $('libStatus'); $('csv').disabled = true;
   try {
     st.textContent = 'Loading the text reader (first time only, about 10 MB)…';
@@ -1350,49 +1369,53 @@ $('scan').onclick = async () => {
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
     fr.forEach((f, i) => f.seq = i);
-    st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
-    try {
-      await PaddleReader.load(p => { st.textContent = p < 1 ? `Downloading the spine reader (first time only)… ${Math.round(p*100)}%` : 'Starting the spine reader…'; setP(.1*p); });
-      engine = 'paddle';
-    } catch {
-      // older phones that can't run it fall back to the simpler reader
-      engine = 'tesseract';
-      st.textContent = 'Loading the backup text reader…';
-      await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the backup text reader… ${Math.round(m.progress*100)}%`; });
-    }
+    let cands, authors = [], miss;
+    if (AI) ({cands, misses: miss} = await aiScan(fr, st, setP, signal));
+    else {
+      st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
+      try {
+        await PaddleReader.load(p => { st.textContent = p < 1 ? `Downloading the spine reader (first time only)… ${Math.round(p*100)}%` : 'Starting the spine reader…'; setP(.1*p); });
+        engine = 'paddle';
+      } catch {
+        // older phones that can't run it fall back to the simpler reader
+        engine = 'tesseract';
+        st.textContent = 'Loading the backup text reader…';
+        await getWorker(m => { if (m.status && m.progress != null && m.status.includes('load')) st.textContent = `Loading the backup text reader… ${Math.round(m.progress*100)}%`; });
+      }
 
-    await dictP;
-    const M = makeMatcher();
-    for (let i=0;i<fr.length && !signal.aborted;i++){
-      const f = fr[i];
-      // photos are loaded for reading only now, one at a time, to spare the phone's memory
-      const cv = f.canvas || await loadImage(f.file, 2400);
-      const ls = await readFrame(cv, signal, p => {
-        st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${M.found.size} books found so far`;
-        setP(.1 + (i+p)/fr.length*.75);
-      }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
-      M.add(f, ls, engine === 'paddle');
-      f.hiSp = keepSpines(cv, ls.raw);
-      f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
-      // every spine on the shelf, found from its edges before any reading: one with no readable text still becomes a card
-      // (photos and shelf pictures only: separate video frames would show each spine many times)
-      if (f.file || f.pano) try {
-        f.segs = SpineSeg.findCanvas(cv, (ls.raw || []).map(l => l.box).filter(Boolean)).filter(sp => sp.conf >= 50);
-        f.segCrops = f.segs.map(sp => cropSpine(cv, padBox(sp.box)));
-      } catch { f.segs = []; }
-      f.pairs = coverPairs(f, cv);
-      f.pairCrops = f.pairs.map(([i, j]) => { const A = f.gbox[i], B = f.gbox[j]; return cropSpine(cv, padBox({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)})); });
-      f.el?.classList.add('done'); f.canvas = null;
+      await dictP;
+      const M = makeMatcher();
+      for (let i=0;i<fr.length && !signal.aborted;i++){
+        const f = fr[i];
+        // photos are loaded for reading only now, one at a time, to spare the phone's memory
+        const cv = f.canvas || await loadImage(f.file, 2400);
+        const ls = await readFrame(cv, signal, p => {
+          st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${M.found.size} books found so far`;
+          setP(.1 + (i+p)/fr.length*.75);
+        }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
+        M.add(f, ls, engine === 'paddle');
+        f.hiSp = keepSpines(cv, ls.raw);
+        f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
+        // every spine on the shelf, found from its edges before any reading: one with no readable text still becomes a card
+        // (photos and shelf pictures only: separate video frames would show each spine many times)
+        if (f.file || f.pano) try {
+          f.segs = SpineSeg.findCanvas(cv, (ls.raw || []).map(l => l.box).filter(Boolean)).filter(sp => sp.conf >= 50);
+          f.segCrops = f.segs.map(sp => cropSpine(cv, padBox(sp.box)));
+        } catch { f.segs = []; }
+        f.pairs = coverPairs(f, cv);
+        f.pairCrops = f.pairs.map(([i, j]) => { const A = f.gbox[i], B = f.gbox[j]; return cropSpine(cv, padBox({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)})); });
+        f.el?.classList.add('done'); f.canvas = null;
+      }
+      if (signal.aborted) throw {code:'cancelled'};
+      await secondLook(M, fr, t => st.textContent = t, signal);
+      if (signal.aborted) throw {code:'cancelled'};
+      ({cands, authors, misses: miss} = await M.finish(t => st.textContent = t));
     }
-    if (signal.aborted) throw {code:'cancelled'};
-    await secondLook(M, fr, t => st.textContent = t, signal);
-    if (signal.aborted) throw {code:'cancelled'};
-    const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
     misses = miss || []; store.set('sf-misses', misses);
     if (!cands.length && !authors.length && !misses.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in, or paste the text your phone finds in the photo, under Other ways to add books.');
     spotted = authors;
     store.set('sf-spotted', spotted);
-    results = cands.map(scoreBook).sort((a,b) => b.score-a.score); tab = 'new';
+    results = (AI ? cands : cands.map(scoreBook)).sort((a,b) => b.score-a.score); tab = 'new';
     store.set('sf-results', results);
     setP(1);
     const nRead = results.filter(isRead).length;
@@ -1403,6 +1426,131 @@ $('scan').onclick = async () => {
     else { st.innerHTML = `<span class="err">${esc(e.message || 'Something went wrong.')}</span>`; if (results.length) render(); }
   } finally { $('stop').hidden = true; ready(); }
 };
+// ---------- Claude edition: Claude reads the photos ----------
+async function aiScan(fr, st, setP, signal){
+  const units = [], cvs = new Map(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .88));
+  st.textContent = 'Getting your pictures ready for Claude…';
+  for (const f of fr){
+    if (signal.aborted) throw {code: 'cancelled'};
+    const cv = f.canvas || await loadImage(f.file, 2000); cvs.set(f, cv);
+    // every spine on the shelf, found from its edges: one Claude can't name still becomes a card (photos and shelf pictures only)
+    if (f.file || f.pano) try { f.segs = SpineSeg.findCanvas(cv, []).filter(sp => sp.conf >= 50); f.segCrops = f.segs.map(sp => cropSpine(cv, padBox(sp.box))); } catch { f.segs = []; }
+    // a long shelf picture goes in overlapping slices, so the spines stay big enough to read
+    const W = cv.width, H = cv.height, tw = Math.min(W, Math.round(1.6*H)), n = tw >= W ? 1 : Math.ceil((W - tw)/(tw*.8)) + 1;
+    for (let k = 0; k < n; k++){
+      const x0 = n > 1 ? Math.round(k*(W - tw)/(n - 1)) : 0, sc = Math.min(1, 1600/Math.max(tw, H)), c = document.createElement('canvas');
+      c.width = Math.round(tw*sc); c.height = Math.round(H*sc); c.getContext('2d').drawImage(cv, x0, 0, tw, H, 0, 0, c.width, c.height);
+      units.push({f, blob: await jpg(c), ox: x0/W, ow: tw/W});
+    }
+  }
+  // Claude's [left, top, right, bottom] in a slice, checked, as a box in the whole picture
+  const toBox = (a, u) => {
+    if (!Array.isArray(a) || a.length !== 4) return null;
+    let [x0, y0, x1, y1] = a.map(Number);
+    if (![x0, y0, x1, y1].every(Number.isFinite) || Math.max(x0, y0, x1, y1) > 1.5) return null;
+    if (x1 < x0) [x0, x1] = [x1, x0]; if (y1 < y0) [y0, y1] = [y1, y0];
+    if (x1 - x0 < .004 || y1 - y0 < .004) return null;
+    const cl = v => Math.min(1, Math.max(0, v));
+    return {x0: cl(u.ox + x0*u.ow), y0: cl(y0), x1: cl(u.ox + x1*u.ow), y1: cl(y1)};
+  };
+  const found = new Map(), raw = [], rankc = {high: 3, medium: 2, low: 1};
+  const batches = []; for (let i = 0; i < units.length; i += AI.maxImg) batches.push(units.slice(i, i + AI.maxImg));
+  let done = 0, failed = 0;
+  st.textContent = `Claude is reading the spines in ${fr.length} picture${fr.length > 1 ? 's' : ''}…`;
+  const work = async b => {
+    try {
+      const r = await AI.read(b.map(u => u.blob), signal);
+      for (const x of (Array.isArray(r?.books) ? r.books : [])){
+        if (!x?.title) continue;
+        const u = b[(+x.frame || 1) - 1] || b[0], d = AI.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
+        if (old && rankc[conf] <= rankc[old.conf]) continue;
+        found.set(d.key, {d, conf, f: u.f, box: toBox(x.box, u)});
+      }
+      for (const x of (Array.isArray(r?.unread) ? r.unread : [])){
+        const text = String(x?.text || '').trim(); if (!text) continue;
+        const u = b[(+x.frame || 1) - 1] || b[0]; raw.push({text, f: u.f, box: toBox(x.box, u)});
+      }
+    } catch (e) {
+      if (e?.code === 'cancelled' || signal.aborted) throw {code: 'cancelled'};
+      if (/limit|sign in|allowed|available/i.test(e?.message || '')) throw e;
+      failed++;
+    }
+    b.forEach(u => u.f.el?.classList.add('done'));
+    done++; setP(.05 + done/batches.length*.8);
+    st.textContent = `Claude has read ${done} of ${batches.length} batch${batches.length > 1 ? 'es' : ''} · ${found.size} books spotted so far`;
+  };
+  const q = [...batches]; await Promise.all([0, 1].map(async () => { while (q.length && !signal.aborted) await work(q.shift()); }));
+  if (signal.aborted) throw {code: 'cancelled'};
+  if (!found.size && !raw.length && failed) throw new Error('Claude couldn\'t read those pictures. Try again.');
+  const cands = [...found.values()].map(({d, conf, f, box}) => {
+    const c = toCand(d, f.label, f.thumb);
+    if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
+    c.read = d.title; c.conf = conf; return c;
+  });
+  // lettering Claude saw but couldn't name: once each, and not when it's part of a book that was found
+  const known = new Set(cands.flatMap(c => [...words(c.title), ...words(c.author)]));
+  const close = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && a.slice(0, 4) === b.slice(0, 4));
+  const misses = [];
+  for (const m of raw){
+    const w = words(m.text); if (!w.length) continue;
+    if (w.filter(x => [...known].some(k => close(x, k))).length >= Math.max(1, .6*w.length)) continue;
+    const same = misses.find(o => { const [a, z] = o._w.length <= w.length ? [o._w, w] : [w, o._w]; return a.filter(x => z.some(k => close(x, k))).length >= Math.max(1, .6*a.length); });
+    const f = m.f, box = m.box, item = {text: m.text, frame: f.label, thumb: f.thumb, box: box ? padBox(box) : null, crop: box ? cropSpine(cvs.get(f), padBox(box)) : '', fi: f.seq, _w: w, gb: box};
+    if (same) { if (m.text.length > same.text.length) Object.assign(same, item); continue; }
+    misses.push(item);
+  }
+  // spines the spine finder outlined that Claude gave no box for: locked cards with no text, to fill in
+  for (const f of fr){
+    if (!f.segs?.length) continue;
+    const boxes = [...cands, ...misses].filter(c => c.fi === f.seq && c.gb).map(c => c.gb);
+    const covered = sp => boxes.some(b => { const o = Math.min(sp.mid.x1, b.x1) - Math.max(sp.mid.x0, b.x0), cx = (b.x0 + b.x1)/2;
+      return o >= .5*(sp.mid.x1 - sp.mid.x0) || (cx > sp.mid.x0 && cx < sp.mid.x1); });
+    f.segs.forEach((sp, k) => { if (!covered(sp)) misses.push({text: '', frame: f.label, thumb: f.thumb, box: padBox(sp.box), crop: f.segCrops?.[k] || '', fi: f.seq, unread: true, maybe: sp.conf < 75}); });
+  }
+  misses.forEach(m => { delete m._w; delete m.gb; }); cands.forEach(c => delete c.gb);
+  cvs.clear(); fr.forEach(f => f.canvas = null);
+  // Claude ranks what it found against your Goodreads history; the app's own scoring covers anything it skips
+  if (cands.length) {
+    st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your reading…`;
+    try {
+      for (const p of await AI.rank(cands.slice(0, 250), library, isFav, signal)){
+        const c = cands[p.id]; if (!c) continue;
+        Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
+        if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
+      }
+    } catch (e) { if (e?.code === 'cancelled') throw e; }
+    for (const c of cands){
+      if (c.score == null) scoreBook(c);
+      if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
+    }
+  }
+  return {cands, misses};
+}
+// Goodreads screenshots, read by Claude (star ratings and shelves included)
+async function aiShots(imgs){
+  const st = $('libStatus'); $('csv').disabled = true;
+  try {
+    const blobs = [];
+    for (const f of imgs) { try { const cv = await loadImage(f, 2000); blobs.push(await new Promise(r => cv.toBlob(r, 'image/jpeg', .88))); } catch {} }
+    if (!blobs.length) throw new Error('Couldn\'t open those screenshots. Try PNG or JPEG.');
+    library = library || []; let added = 0, failed = 0;
+    for (let i = 0; i < blobs.length; i += AI.maxImg){
+      const b = blobs.slice(i, i + AI.maxImg);
+      st.textContent = `Claude is reading screenshot${blobs.length > 1 ? 's' : ''} ${i + 1}${b.length > 1 ? '–' + (i + b.length) : ''} of ${blobs.length}…`;
+      try {
+        for (const row of await AI.shots(b)){
+          const old = findInLib(row.t, row.a);
+          if (old) { if (row.r) old.r = row.r; if (row.s === 'read') old.s = 'read'; } else { library.push(row); added++; }
+        }
+      } catch (e) { if (/limit|sign in|allowed|available/i.test(e?.message || '')) throw e; failed++; }
+    }
+    taste = null; addingLib = false; store.set('sf-lib', library); showLib(); ready();
+    st.innerHTML = `Added <b>${added}</b> book${added === 1 ? '' : 's'} from your screenshots.${failed ? ' <span class="err">Some screenshots couldn\'t be read; try again.</span>' : ''}`;
+    learnTaste().catch(() => {});
+  } catch (e) {
+    st.innerHTML = `<span class="err">${esc(e.message || 'Could not read those screenshots.')}</span>`;
+  } finally { $('csv').disabled = false; }
+}
 function toCand(doc, frame, thumb){
   const author = doc.authors[0] || '';
   return {key:doc.key, title:doc.title, author, akey:doc.akey, year:doc.year, pages:doc.pages, cover:doc.cover,
@@ -1750,6 +1898,7 @@ async function unlockMiss(mi, text){
 // books that a spine's text could be: the search's best few, plus what the spine matcher makes of garbled text
 async function missGuesses(text){
   const q = cleanQ(text); if (!q) return [];
+  if (AI) return AI.search(AI.describe('q=' + enc(q)), 5);
   // the text as typed, and with misread letters put right ("harry dotter alf biood princi" -> "... potter ... blood prince")
   await loadDict().catch(() => {});
   let fq = DICT ? fixQuery(q) : q; if (fq === q && DICT) fq = splitInitials(q);
@@ -1968,6 +2117,7 @@ const gr = (t,a) => `https://www.goodreads.com/search?q=${enc((t+' '+(a||'')).tr
 let profCache = {};
 async function profileData(r){
   if (profCache[r.key]) return profCache[r.key];
+  if (AI) return profCache[r.key] = await AI.profile(r);
   const [work, author, more] = await Promise.all([
     /^gb:/.test(r.key) ? fetch(`${GB}/${r.key.slice(3)}?fields=volumeInfo(description)`).then(x => x.json()).then(j => ({description: (j.volumeInfo?.description || '').replace(/<[^>]+>/g, ' ')})).catch(() => ({})) : olGet(r.key).catch(() => ({})),
     r.akey ? olGet('/authors/' + r.akey).catch(() => ({})) : {},
@@ -2022,14 +2172,14 @@ async function openProfile(i){
   let P;
   try { P = await profileData(r); } catch { P = null; }
   if (location.hash !== '#book-'+i || !$('pmore')) return;
-  if (!P) { $('pabout').innerHTML = '<h2>What it\'s about</h2><p class="err">Couldn\'t reach Open Library. The price and store links below still work.</p>'; return; }
+  if (!P) { $('pabout').innerHTML = `<h2>What it's about</h2><p class="err">Couldn't reach ${AI ? 'Claude' : 'Open Library'}. The price and store links below still work.</p>`; return; }
   const w = P.work || {}, desc = plain(w.description), bio = plain(P.author?.bio);
   const subs = goodSubjects(w.subjects || r.subjects).slice(0,14);
   const places = (w.subject_places||[]).slice(0,6), people = (w.subject_people||[]).slice(0,6), times = (w.subject_times||[]).slice(0,4);
   const more = (P.more||[]).filter(d => d.key !== r.key && d.title).slice(0,6);
   const like = (P.like||[]).filter(d => d.key !== r.key && d.title && !more.some(m => m.key === d.key)).slice(0,6);
   const list = ds => `<ul class="sim">${ds.map(d => { const lb = findInLib(d.title, d.authors[0]); return `<li><a href="${esc(gr(d.title, d.authors[0]))}" target="_blank" rel="noopener">${esc(d.title)}</a>${d.authors[0] ? ` — ${esc(d.authors[0])}` : ''}${d.year ? ` (${d.year})` : ''}${lb?.s==='read' ? ` <span class="note">· you read it${lb.r ? ' '+stars(lb.r) : ''}</span>` : ''}</li>`; }).join('')}</ul>`;
-  $('pabout').innerHTML = `<h2>About this book</h2>${desc ? `<div class="pdesc">${paras(desc.slice(0, 1600) + (desc.length>1600 ? '\u2026' : ''))}</div>${desc.length > 320 ? '<button class="pmorebtn">Read more</button>' : ''}` : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
+  $('pabout').innerHTML = `<h2>About this book</h2>${desc ? `<div class="pdesc">${paras(desc.slice(0, 1600) + (desc.length>1600 ? '\u2026' : ''))}</div>${desc.length > 320 ? '<button class="pmorebtn">Read more</button>' : ''}` : `<p class="note">${AI ? 'Claude doesn\'t know this one well enough to describe it.' : 'Open Library has no description for this one.'} <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
   const mb = $('pabout').querySelector('.pmorebtn');
   if (mb) mb.onclick = () => { const o = $('pabout').classList.toggle('open'); mb.textContent = o ? 'Show less' : 'Read more'; };
   if (subs.length) facts.unshift(['Genres', subs.slice(0, 3).join(' \u00b7 ')]);
@@ -2040,7 +2190,8 @@ async function openProfile(i){
   if (bio || P.author?.birth_date) h += `<h2>About ${esc(r.author)}</h2>${P.author?.birth_date ? `<p class="note" style="margin-top:0">Born ${esc(P.author.birth_date)}${P.author.death_date ? ', died ' + esc(P.author.death_date) : ''}</p>` : ''}${bio ? paras(bio.slice(0, 900) + (bio.length>900 ? '…' : '')) : ''}`;
   if (more.length) h += `<h2>More by ${esc(r.author)}</h2>${list(more)}`;
   if (like.length) h += `<h2>Highly rated in ${esc(P.topic)}</h2>${list(like)}`;
-  h += `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
+  h += AI ? `<p class="note" style="margin-top:24px">Details written by Claude from what it knows, so check anything important. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`
+    : `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
   $('pmore').innerHTML = h;
 }
 // the profile takes its colours from the cover: a deep one for the backdrop, the most vivid for buttons and accents
@@ -2190,13 +2341,15 @@ addEventListener('hashchange', route);
 // covers for your books: from the ISBN in the Goodreads export, or looked up by title and author (kept)
 const libCov = store.get('sf-libcov') || {};
 const libCoverSrc = (b, size='M') => { const k = bookKey(b.t, b.a);
+  if (AI) return '';
   return b.i ? `https://covers.openlibrary.org/b/isbn/${b.i}-${size}.jpg?default=false` : libCov[k] ? coverUrl(libCov[k], size) : ''; };
 function libCoverImg(b, cls, size='M'){
-  const k = bookKey(b.t, b.a), src = libCoverSrc(b, size), nc = `<span class="${cls} nocover" data-lk="${esc(k)}" aria-hidden="true">${esc(cleanTitle(b.t).slice(0, 40))}</span>`;
+  const k = bookKey(b.t, b.a), src = libCoverSrc(b, size), nc = AI ? genCover(b.t, b.a, cls, ` data-lk="${esc(k)}"`) : `<span class="${cls} nocover" data-lk="${esc(k)}" aria-hidden="true">${esc(cleanTitle(b.t).slice(0, 40))}</span>`;
   return src ? `<img class="${cls}" data-lk="${esc(k)}" src="${esc(src)}" alt="" loading="lazy" decoding="async" onerror="this.outerHTML=this.dataset.nc" data-nc="${esc(nc)}">` : nc;
 }
 let libCovBusy = false;
 async function fillLibCovers(books){
+  if (AI) return;
   if (libCovBusy) return;
   const todo = books.filter(b => !b.i && !(bookKey(b.t, b.a) in libCov)).slice(0, 24);
   if (!todo.length) return;
@@ -2892,6 +3045,7 @@ $('pnDone').onclick = () => {
 // ---------- update check ----------
 // phones keep the page for a while; look for a newer version and offer to load it
 async function checkUpdate(){
+  if (AI) return;   // Claude serves the newest version itself
   try {
     const mine = document.querySelector('meta[name=app-version]')?.content;
     const html = await (await fetch('./?check=' + Date.now(), {cache:'no-store'})).text();
@@ -2908,6 +3062,11 @@ async function checkUpdate(){
   } catch {}
 }
 checkUpdate();
+if (AI) {
+  document.querySelectorAll('a[href*="claude.ai/artifact"]').forEach(l => { l.href = 'https://kholsted.github.io/shelf-scout/'; l.textContent = 'No Claude account? Use the free version, which works for anyone'; });
+  $('pnOld')?.closest('p')?.remove();
+  document.documentElement.classList.add('ai');
+}
 // after an update, say so: the page can look the same, so the button would seem to do nothing
 try {
   const was = sessionStorage.getItem('sf-updated');

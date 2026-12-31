@@ -499,3 +499,9 @@ body.noir .logo{color:var(--acc)}
 #libview .lsec[open] .lchev{transform:translateY(5px) rotate(-135deg)}
 #libview .lsec>summary:focus-visible{outline:2px solid var(--acc);outline-offset:4px;border-radius:4px}
 #libview .lsec .lpeek{color:var(--soft)!important;font-weight:400}
+
+/* Claude edition: a made cover for each book (covers from other sites can't load there) */
+.nocover.gen{display:flex;flex-direction:column;justify-content:space-between;align-items:flex-start;gap:4%;text-align:left;container-type:inline-size;padding:9% 9% 10%;
+  background:linear-gradient(165deg,hsl(var(--gh) 42% 34%),hsl(var(--gh) 48% 16%));color:#f6f1e7;box-shadow:inset 3px 0 0 hsl(var(--gh) 40% 48% / .55);overflow:hidden}
+.nocover.gen b{font-family:Shrikhand,Figtree,serif;font-weight:400;font-size:13cqw;line-height:1.05;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden}
+.nocover.gen small{font-size:8.5cqw;font-weight:600;opacity:.85;line-height:1.15;border-top:1px solid #fff4;padding-top:5%;width:100%}
