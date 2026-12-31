@@ -1033,7 +1033,7 @@ function makeMatcher(){
         if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
       const cands = [...found.values()].map(({doc, frame, thumb, frameRef, gi}) => {
         const c = toCand(doc, frame, thumb), b = gi >= 0 && frameRef?.gbox?.[gi];
-        if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; c.fi = frameRef.seq; }
+        if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; c.fi = frameRef.seq; c.read = frameRef.gtext?.[gi] || ''; }
         return c;
       });
       // spines that were read but didn't turn into a book
@@ -1675,7 +1675,7 @@ async function placeMiss(mi, doc){
   await learnTaste().catch(() => {});
   let c = results.find(r => r.key === doc.key);
   if (!c) { c = scoreBook(toCand(doc, '', '')); results.push(c); }
-  Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop, fi: m.fi});
+  Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop, fi: m.fi, read: m.text});
   results.sort((a, b) => b.score - a.score);
   misses.splice(mi, 1);
   store.set('sf-misses', misses); store.set('sf-results', results);
@@ -1864,6 +1864,7 @@ async function openProfile(i){
     ${r.lib?.s==='to-read' ? '<p class="plib">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="plib">You read this${r.lib.r ? ` \u00b7 ${stars(r.lib.r)}` : ''}</p>` : ''}
     <div class="pstats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.join('')}</div>
     <div class="pacts"><a class="ppri" href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a><a class="psec" href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">\u2661 Goodreads</a></div>
+    <button class="pwrong" id="pwrong">Wrong book? Change it</button>
   </div>`;
   $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
   const buy = `<details class="stores"><summary>Check one store</summary>
@@ -1879,6 +1880,7 @@ async function openProfile(i){
   // why it fits, what it's about, where it is on the shelf, then everything else
   $('pbody').innerHTML = `${top}<div id="pabout"><h2>About this book</h2><p class="ploading">Fetching the description\u2026</p></div>${fit}${seen}<div id="pmore"></div>${buy}`;
   $('pclose').onclick = closeProfile;
+  $('pwrong').onclick = () => wrongBook(i);
   $('pbody').scrollTop = 0;
   // the price button at the bottom shows once the one at the top has scrolled away
   pr.classList.add('topbuy'); profObs?.disconnect();
@@ -1951,6 +1953,17 @@ function hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b
   if (mx !== mn) { const d = mx - mn; s = l > .5 ? d/(2 - mx - mn) : d/(mx + mn);
     h = mx === r ? (g - b)/d + (g < b ? 6 : 0) : mx === g ? (b - r)/d + 2 : (r - g)/d + 4; h /= 6; }
   return [h, s, l]; }
+// the scan matched the wrong book: put the spine back among the ones to find, and open it to pick the right one
+function wrongBook(i){
+  const r = results[i]; if (!r) return;
+  const text = (r.read || `${r.title} ${r.author || ''}`).trim();
+  misses.unshift({text, frame: r.frame || 'your photo', thumb: r.thumb, box: r.box, crop: r.crop, real: words(text), fi: r.fi});
+  results.splice(i, 1);
+  store.set('sf-results', results); store.set('sf-misses', misses);
+  picksKey = ''; carKey = '';
+  try { history.replaceState(null, '', location.pathname + location.search + '#miss-0'); } catch {}
+  render(); openMiss(0);
+}
 // a spine still to be found: where it was seen, and its text to correct and search again
 function openMiss(mi){
   const m = misses[mi]; if (!m) return;

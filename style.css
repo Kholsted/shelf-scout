@@ -474,3 +474,5 @@ body.noir .logo{color:var(--acc)}
   .hfan span{animation:fanin .7s cubic-bezier(.2,1.1,.4,1) backwards;animation-delay:calc((var(--k) + 1)*.08s)}
 }
 @keyframes fanin{from{opacity:0;transform:translateY(30px) rotate(0)}}
+
+.pwrong{display:block;margin:14px auto 0;min-height:44px;padding:6px 12px;background:none;border:0;color:var(--soft);font:inherit;font-size:.9375rem;font-weight:600;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
