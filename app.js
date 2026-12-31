@@ -1303,7 +1303,7 @@ function render(){
   document.body.classList.toggle('has-results', !none); $('results').hidden = none;
   if (none) return;
   const v = visible(), read = results.filter(isRead);
-  picksCar(v);
+  picksCar();
   shelfCar();
   fillCovers(results);
   $('rtitle').textContent = v.length ? `${v.length} book${v.length>1?'s':''} for you` : read.length ? 'Only books you\'ve read here' : 'No titles read';
@@ -1380,18 +1380,30 @@ function shelfCar(){
 // and sink back the further they are from it. Native scrolling does the swiping and snapping, so it feels
 // like the phone's own; each frame, the cards are turned by how far they sit from the middle.
 let picksKey = '';
-function picksCar(v){
-  const el = $('picks'), list = v.slice(0, 15);
-  if (list.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
-  const key = list.map(r => r.key + r.score).join();
+const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3H9z"/></svg>';
+function picksCar(){
+  const el = $('picks');
+  // every book: new ones by match, then ones you've read, then the spines still to be found (locked, like a game)
+  const books = [...results.filter(r => !isRead(r)), ...results.filter(isRead)].slice(0, 40);
+  const locked = misses.map((m, mi) => ({m, mi})).slice(0, 20);
+  if (books.length + locked.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
+  const key = books.map(r => r.key + r.score + (r.cover || '')).join() + '|' + locked.map(x => x.m.text).join();
   if (key === picksKey) return;
   picksKey = key;
-  el.innerHTML = `<div class="pkhead"><h3>Top picks here</h3><span class="note">Swipe · tap the middle book</span></div>
-    <div class="pk" tabindex="0" aria-label="Top picks, swipe sideways"><div class="pkrow">${list.map((r, j) => `
-      <a class="pkc${r.score >= HOT ? ' hot' : ''}" href="#book-${results.indexOf(r)}" data-j="${j}" style="--j:${j}" aria-label="${esc(`${r.title} by ${r.author || 'unknown author'}, ${r.score}% match`)}">
-        <span class="pkimg">${coverImg(r, 'L', 'pkcov')}<span class="pkm">${r.score}%</span></span>
+  const unlock = justUnlocked; justUnlocked = '';
+  const card = (r, j) => `<div class="pks">
+      <a class="pkc${!isRead(r) && r.score >= HOT ? ' hot' : ''}${isRead(r) ? ' rd' : ''}${r.key === unlock ? ' unlocked' : ''}" href="#book-${results.indexOf(r)}" data-j="${j}" style="--j:${j}" aria-label="${esc(`${r.title} by ${r.author || 'unknown author'}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">
+        <span class="pkimg">${coverImg(r, 'L', 'pkcov')}<span class="pkm">${r.score}%</span>${isRead(r) ? '<span class="pkread">Read</span>' : ''}${r.key === unlock ? '<span class="pkun">Unlocked!</span>' : ''}</span>
         <span class="pkt"><b>${esc(r.title)}</b><span>${esc(r.author || 'Unknown author')}</span></span>
-      </a>`).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
+      </a></div>`;
+  const lockCard = ({m, mi}, j) => `<div class="pks">
+      <a class="pkc lock" href="#miss-${mi}" data-j="${j}" style="--j:${j}" aria-label="${esc(`Not found yet: read as ${m.text}. Tap to correct it`)}">
+        <span class="pkimg"><span class="pklk">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></span></span>
+        <span class="pkt"><b>Not found</b><span>${esc(m.text)}</span></span>
+      </a></div>`;
+  const n = books.length;
+  el.innerHTML = `<div class="pkhead"><h3>On this shelf</h3><span class="note">${locked.length ? `${locked.length} locked` : 'Swipe'}</span></div>
+    <div class="pk" tabindex="0" aria-label="Books on this shelf, swipe sideways"><div class="pkrow">${books.map(card).join('')}${locked.map((x, k) => lockCard(x, n + k)).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
   el.hidden = false;
   const pk = el.querySelector('.pk'), cards = [...el.querySelectorAll('.pkc')];
   let raf = 0, mid = 0;
@@ -1400,21 +1412,29 @@ function picksCar(v){
     const c = pk.scrollLeft + pk.clientWidth/2;
     let best = 0, bd = 1e9;
     cards.forEach((k, j) => {
-      const o = (k.offsetLeft + k.offsetWidth/2 - c)/k.offsetWidth, a = Math.min(3, Math.abs(o));
+      const w = k.parentNode, o = (w.offsetLeft + w.offsetWidth/2 - c)/w.offsetWidth, a = Math.min(3, Math.abs(o));
       if (Math.abs(o) < bd) { bd = Math.abs(o); best = j; }
       k.style.transform = smooth === 'auto' ? '' : `translateZ(${-a*90}px) rotateY(${Math.max(-3, Math.min(3, o))*-24}deg) scale(${1 - a*.06})`;
-      k.style.zIndex = String(100 - Math.round(a*10));
+      w.style.zIndex = String(100 - Math.round(a*10));
       k.style.opacity = String(Math.max(.35, 1 - a*.22));
     });
     if (best !== mid || !cards[mid].classList.contains('center')) { cards[mid]?.classList.remove('center'); mid = best; cards[mid].classList.add('center'); }
   };
   const ask = () => { if (!raf) raf = requestAnimationFrame(lay); };
   pk.addEventListener('scroll', ask, {passive: true}); addEventListener('resize', ask);
-  const goTo = j => { const k = cards[Math.max(0, Math.min(cards.length - 1, j))]; pk.scrollTo({left: k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2, behavior: smooth}); };
+  const goTo = j => { const k = cards[Math.max(0, Math.min(cards.length - 1, j))].parentNode; pk.scrollTo({left: k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2, behavior: smooth}); };
   // a side card comes to the middle first; the middle one opens
   pk.addEventListener('click', e => { const k = e.target.closest('.pkc'); if (k && !k.classList.contains('center')) { e.preventDefault(); goTo(+k.dataset.j); } });
   pk.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); goTo(mid + (e.key === 'ArrowRight' ? 1 : -1)); } });
-  el.classList.remove('in'); requestAnimationFrame(() => { pk.scrollLeft = 0; lay(); el.classList.add('in'); });
+  el.classList.remove('in');
+  requestAnimationFrame(() => {
+    const u = unlock && cards.findIndex(k => k.classList.contains('unlocked'));
+    if (u >= 0 && unlock) {
+      // the card that was just unlocked: straight to it, then the reveal plays
+      const k = cards[u].parentNode; pk.scrollLeft = k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2; lay();
+      el.scrollIntoView({behavior: smooth, block: 'center'}); navigator.vibrate?.([30, 50, 80]);
+    } else { pk.scrollLeft = 0; lay(); el.classList.add('in'); }
+  });
 }
 $('filter').onchange = e => { tab = e.target.value; render(); };
 $('clear').onclick = () => {
@@ -1599,13 +1619,31 @@ $('copy').onclick = async () => {
   try { await navigator.clipboard.writeText(t); $('copy').textContent = 'Copied'; setTimeout(() => $('copy').textContent = 'Copy list', 1500); }
   catch { $('copy').textContent = 'Copy failed'; }
 };
+// a "not found" spine searched again, with its text as read or as corrected: the book joins the results, keeping
+// where it was seen, and the spine leaves Not found. Returns the book, or null when nothing matches.
+let justUnlocked = '';
+const cleanQ = t => t.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
+async function unlockMiss(mi, text){
+  const m = misses[mi], q = cleanQ(text); if (!m || !q) return null;
+  let doc = (await searchQ(q))[0]; if (doc?.gb) doc = await toOL(doc);
+  if (!doc) { const lq = lineQuery(q, 90); if (lq) doc = (await identify(lq)).doc; }
+  if (!doc) return null;
+  await learnTaste().catch(() => {});
+  let c = results.find(r => r.key === doc.key);
+  if (!c) { c = scoreBook(toCand(doc, '', '')); results.push(c); }
+  Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop});
+  results.sort((a, b) => b.score - a.score);
+  misses.splice(mi, 1);
+  store.set('sf-misses', misses); store.set('sf-results', results);
+  justUnlocked = c.key;
+  return c;
+}
 let lookingUp = -1;   // which "not found" spine the add box is searching for
 $('addQ').addEventListener('input', () => { if (!$('addQ').value) lookingUp = -1; });
 document.addEventListener('click', e => {
   const m = e.target.closest?.('[data-m]'), l = e.target.closest?.('[data-look]');
   if (m) { e.preventDefault(); const x = misses[+m.dataset.m]; openPhoto(shots.get(x.frame) || {thumb: x.thumb}, x.box); }
-  if (l) { const i = +l.dataset.look; lookingUp = i; $('addQ').value = misses[i].text.toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-    $('other').open = true; $('addForm').scrollIntoView({behavior: smooth, block: 'center'}); $('addForm').requestSubmit(); }
+  if (l) { location.hash = '#miss-' + l.dataset.look; }
 });
 $('addForm').onsubmit = async e => {
   e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
@@ -1810,14 +1848,42 @@ async function openProfile(i){
   h += `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
   $('pmore').innerHTML = h;
 }
+// a spine still to be found: where it was seen, and its text to correct and search again
+function openMiss(mi){
+  const m = misses[mi]; if (!m) return;
+  if (!$('prof').open) $('prof').showModal();
+  $('pbuy').innerHTML = '';
+  $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
+    <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
+    <h1>Not found yet</h1>
+    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>. Fix the text to match the title (and author, if you can see it), then search again to unlock it.</p>
+    <form id="mform" class="mform"><label for="mq" class="vh">Title and author</label>
+      <input id="mq" value="${esc(cleanQ(m.text))}" autocomplete="off" autocapitalize="words" enterkeyhint="search">
+      <button id="mgo">Search again</button></form>
+    <p id="mmsg" class="note" aria-live="polite"></p>
+    ${m.thumb ? `<h2>Where you found it</h2>
+    <div class="where"><figure><button class="spot" data-m="${mi}" aria-label="Open the photo">${markedImg(m.thumb, m.box)}</button><figcaption>${esc(m.frame)}. Tap to enlarge</figcaption></figure></div>` : ''}`;
+  $('pclose').onclick = closeProfile;
+  $('mform').onsubmit = async e => {
+    e.preventDefault(); const q = $('mq').value.trim(); if (!q) return;
+    $('mgo').disabled = true; $('mmsg').textContent = 'Searching…';
+    try {
+      const c = await unlockMiss(mi, q);
+      if (!c) { $('mmsg').textContent = 'Still no match. Try just the title, check the spelling, or add the author\u2019s last name.'; return; }
+      closeProfile(); render();
+    } catch (err) { console.warn('search again', err); $('mmsg').textContent = 'Couldn\u2019t reach the book search. Check your connection.'; }
+    finally { const b = $('mgo'); if (b) b.disabled = false; }
+  };
+}
 function closeProfile(){
   if ($('prof').open) $('prof').close();
-  if (/^#book-\d+$/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; } }
+  if (/^#(book|miss)-\d+$/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; } }
 }
 $('prof').addEventListener('cancel', e => { e.preventDefault(); closeProfile(); });
 function route(){
-  const m = location.hash.match(/^#book-(\d+)$/);
+  const m = location.hash.match(/^#book-(\d+)$/), x = location.hash.match(/^#miss-(\d+)$/);
   if (m && results[+m[1]]) openProfile(+m[1]);
+  else if (x && misses[+x[1]]) openMiss(+x[1]);
   else if ($('prof').open) $('prof').close();
 }
 addEventListener('hashchange', route);
