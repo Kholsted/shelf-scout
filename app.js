@@ -1131,14 +1131,28 @@ function makeMatcher(){
           // just the name or title of a book already found (an author's name printed apart from the title, or another frame's copy)
           if (real.filter(isKnown).length >= Math.max(1, .6*real.length)) return;
           // the same unmatched spine seen again in a later frame: keep one, the fullest reading
-          const m = {text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || '', real, fi: f.seq};
+          const m = {text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || '', real, fi: f.seq, gb: b};
           const same = seenMiss.find(o => { const a = o.real.length <= real.length ? o.real : real, z = a === real ? o.real : real;
             return a.filter(w => z.some(k => near(w, k) || (w.length >= 4 && k.slice(0, 4) === w.slice(0, 4)))).length >= Math.max(1, .6*a.length); });
           if (same) { if (real.length > same.real.length) Object.assign(same, m); return; }
           seenMiss.push(m);
         });
       }
-      for (const m of seenMiss) { delete m.real; misses.push(m); }
+      // spines the spine finder outlined where nothing was found or read: locked cards with no text, to fill in
+      for (const f of fr){
+        if (!f.segs?.length) continue;
+        const same = g => g === f || (g.thumb && g.thumb === f.thumb);
+        const taken = [...hit.filter(h => same(h.f)).map(h => h.b), ...seenMiss.filter(m => m.thumb === f.thumb && m.gb).map(m => m.gb)];
+        // (a box is on a spine when its middle is between the spine's sides, at that height: spines can lean)
+        const on = (sp, b) => { const cx = (b.x0+b.x1)/2, cy = (b.y0+b.y1)/2, [p0, p1, p2, p3] = sp.poly;
+          const at = (a, z) => z[1] === a[1] ? a[0] : a[0] + (cy - a[1])*(z[0]-a[0])/(z[1]-a[1]);
+          return cx >= at(p0, p3) && cx <= at(p1, p2); };
+        f.segs.forEach((sp, k) => {
+          if (taken.some(b => on(sp, b))) return;
+          seenMiss.push({text: '', frame: f.label, thumb: f.thumb, box: padBox(sp.box), crop: f.segCrops?.[k] || '', fi: f.seq, unread: true, maybe: sp.conf < 75});
+        });
+      }
+      for (const m of seenMiss) { delete m.real; delete m.gb; misses.push(m); }
       return {cands, authors: spotAuthors(authorsSeen, works, fr, cands), misses};
     }
   };
@@ -1360,6 +1374,12 @@ $('scan').onclick = async () => {
       M.add(f, ls, engine === 'paddle');
       f.hiSp = keepSpines(cv, ls.raw);
       f.crops = (f.gbox || []).map(b => b ? cropSpine(cv, padBox(b)) : '');
+      // every spine on the shelf, found from its edges before any reading: one with no readable text still becomes a card
+      // (photos and shelf pictures only: separate video frames would show each spine many times)
+      if (f.file || f.pano) try {
+        f.segs = SpineSeg.findCanvas(cv, (ls.raw || []).map(l => l.box).filter(Boolean)).filter(sp => sp.conf >= 50);
+        f.segCrops = f.segs.map(sp => cropSpine(cv, padBox(sp.box)));
+      } catch { f.segs = []; }
       f.pairs = coverPairs(f, cv);
       f.pairCrops = f.pairs.map(([i, j]) => { const A = f.gbox[i], B = f.gbox[j]; return cropSpine(cv, padBox({x0: Math.min(A.x0,B.x0), y0: Math.min(A.y0,B.y0), x1: Math.max(A.x1,B.x1), y1: Math.max(A.y1,B.y1)})); });
       f.el?.classList.add('done'); f.canvas = null;
@@ -1369,7 +1389,7 @@ $('scan').onclick = async () => {
     if (signal.aborted) throw {code:'cancelled'};
     const {cands, authors, misses: miss} = await M.finish(t => st.textContent = t);
     misses = miss || []; store.set('sf-misses', misses);
-    if (!cands.length && !authors.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in, or paste the text your phone finds in the photo, under Other ways to add books.');
+    if (!cands.length && !authors.length && !misses.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in, or paste the text your phone finds in the photo, under Other ways to add books.');
     spotted = authors;
     store.set('sf-spotted', spotted);
     results = cands.map(scoreBook).sort((a,b) => b.score-a.score); tab = 'new';
@@ -1487,7 +1507,7 @@ function picksCar(){
   }).sort((a, b) => a.k1 - b.k1 || a.k2 - b.k2);
   const nLocked = items.filter(it => it.m).length;
   if (!items.length) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
-  const key = items.map(it => it.r ? it.r.key + it.r.score + (it.r.cover || '') : '?' + it.m.text).join();
+  const key = items.map(it => it.r ? it.r.key + it.r.score + (it.r.cover || '') : '?' + it.m.text + (it.m.box?.x0 ?? '')).join();
   if (key === picksKey) return;
   picksKey = key;
   const card = (r, j) => `<div class="pks">
@@ -1496,9 +1516,9 @@ function picksCar(){
         <span class="pkt"><b>${esc(r.title)}</b><span>${esc(r.author || 'Unknown author')}</span></span>
       </a></div>`;
   const lockCard = ({m, mi}, j) => `<div class="pks">
-      <a class="pkc lock" href="#miss-${mi}" data-j="${j}" style="--j:${j}" aria-label="${esc(`Not found yet: read as ${m.text}. Tap to correct it`)}">
+      <a class="pkc lock" href="#miss-${mi}" data-j="${j}" style="--j:${j}" aria-label="${esc(m.text ? `Not found yet: read as ${m.text}. Tap to correct it` : `A spine with no text read${m.maybe ? ', maybe a book' : ''}. Tap to type its title`)}">
         <span class="pkimg"><span class="pklk">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></span></span>
-        <span class="pkt"><b>Not found</b><span>${esc(m.text)}</span></span>
+        <span class="pkt">${m.text ? `<b>Not found</b><span>${esc(m.text)}</span>` : `<b>${m.maybe ? 'Maybe a book' : 'No text read'}</b><span>Tap to type the title</span>`}</span>
       </a></div>`;
   const fromPhoto = items.some(it => (it.r || it.m).thumb);
   el.innerHTML = `<div class="pkhead"><h3>${fromPhoto ? 'On this shelf' : 'Books you added'}</h3><span class="note">${fromPhoto ? 'In shelf order' : 'Best match first'}${nLocked ? ` · ${nLocked} locked` : ''}</span></div>
@@ -2089,9 +2109,9 @@ function openMiss(mi){
       ${m.thumb && m.box ? `<div class="mzoom"><button class="mzv" data-m="${mi}" aria-label="Open the whole photo"><canvas id="mzc"></canvas></button>
         <div class="mzbar"><span>Where you found it</span><button type="button" id="mzturn" aria-pressed="false">\u21bb Turn</button></div></div>` : ''}
     </div>
-    <h1>Not found yet</h1>
-    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>.</p>
-    <form id="mform" class="mform"><label for="mq">Is it one of these? If not, fix the text</label>
+    <h1>${m.text ? 'Not found yet' : m.maybe ? 'Maybe a book' : 'No text read'}</h1>
+    <p class="au">${m.text ? `The spine was read as <b>\u201c${esc(m.text)}\u201d</b>.` : `The scan found ${m.maybe ? 'what looks like ' : ''}a spine here but couldn\u2019t read its text.`}</p>
+    <form id="mform" class="mform"><label for="mq">${m.text ? 'Is it one of these? If not, fix the text' : 'What does the spine say?'}</label>
       <div class="mqwrap"><textarea id="mq" rows="1" autocomplete="off" autocorrect="off" spellcheck="false" autocapitalize="words" enterkeyhint="search">${esc(cleanQ(m.text))}</textarea>
       <button type="button" class="mqx" id="mqx" aria-label="Clear the text">\u00d7</button></div></form>
     <ul id="msug" class="msug" aria-live="polite"><li class="msnote">Looking for books that match\u2026</li></ul>
@@ -2864,7 +2884,7 @@ $('pnDone').onclick = () => {
   const c = pnFinish(); pnStop();
   if (!c) { pnSay('Nothing captured yet. Point at the shelf and move slowly sideways.'); return; }
   const t = document.createElement('canvas'); [t.width, t.height] = fit(c.width, c.height, 2400); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
-  panoNext = {label: 'your shelf picture', thumb: t.toDataURL('image/jpeg', .75), canvas: c};
+  panoNext = {label: 'your shelf picture', thumb: t.toDataURL('image/jpeg', .75), canvas: c, pano: true};
   $('pano').close();
   $('scan').disabled = false; $('scan').onclick();
 };
