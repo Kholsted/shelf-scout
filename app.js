@@ -1,4 +1,4 @@
-// Shelf Scout (free edition): spine OCR with Tesseract, book data from Open Library,
+// Shelf Scan (free edition): spine OCR with Tesseract, book data from Open Library,
 // taste matching from your Goodreads export. Everything runs in the browser.
 (() => {
 const $ = id => document.getElementById(id);

@@ -1,4 +1,4 @@
-/* Shelf Scout: one main button, plain lists, one accent colour. Follows the phone's light or dark setting. */
+/* Shelf Scan: one main button, plain lists, one accent colour. Follows the phone's light or dark setting. */
 :root{color-scheme:light dark;
 --bg:#ffffff;--card:#ffffff;--ink:#1e2110;--soft:#4f5342;--line:#e3e5da;--edge:#7d826c;
 --acc:#4c5719;--onacc:#ffffff;--tint:#eff1e7;--warn:#a5301a;--star:#8a4a12;--heart:#b8322a;
