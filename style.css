@@ -454,3 +454,23 @@ body.libmode .views{background:#000}
 #libview .heart.on{color:#ff6b6b}
 .lhero .drow{min-height:30px}
 body.libmode .views{border-top-color:rgba(255,255,255,.1)}
+
+/* ---------- the whole app in black, coloured by your favourite cover ---------- */
+body.noir{--bg:#000;--card:#141414;--ink:#f3efe6;--soft:#b9b3a8;--line:rgba(255,255,255,.13);--edge:rgba(255,255,255,.28);--tint:rgba(255,255,255,.07);--acc:var(--pacc,#bbc191);--onacc:var(--ponacc,#211810);background:#000;color:var(--ink);color-scheme:dark}
+body.noir .views{background:#000;border-top-color:rgba(255,255,255,.1)}
+.home{position:relative;isolation:isolate}
+.hbg{position:absolute;left:-24px;right:-24px;top:0;height:min(620px,80dvh);z-index:-1;background:center/cover no-repeat;filter:blur(40px) saturate(1.4) brightness(.55);transform:scale(1.2);overflow:hidden}
+.hbg::after{content:'';position:absolute;inset:-2px}
+.home::before{content:'';position:absolute;left:-24px;right:-24px;top:0;height:min(640px,82dvh);z-index:-1;background:linear-gradient(rgba(0,0,0,.1) 10%,#000 92%)}
+main.wrap{overflow-x:clip}
+.hfan{height:200px;width:250px;margin:0 auto 26px}
+.hfan span{width:122px;height:183px;margin-left:-61px;transform:translateX(calc(var(--k)*72px)) rotate(calc(var(--k)*7deg)) translateY(calc(var(--k)*var(--k)*9px))}
+.hfan[hidden]{display:none}
+.has-results .hbg,.has-results .hfan{display:none}
+.has-results .home::before{display:none}
+body.noir .big{background:var(--acc);color:var(--onacc)}
+body.noir .logo{color:var(--acc)}
+@media (prefers-reduced-motion: no-preference){
+  .hfan span{animation:fanin .7s cubic-bezier(.2,1.1,.4,1) backwards;animation-delay:calc((var(--k) + 1)*.08s)}
+}
+@keyframes fanin{from{opacity:0;transform:translateY(30px) rotate(0)}}

@@ -229,8 +229,25 @@ function parseCsv(file){
   }, error: () => { $('libStatus').innerHTML = '<span class="err">Could not read that file.</span>'; }});
 }
 let addingLib = false;
+// the home page: your favourite covers fanned out over a blurred one, and the app's accent taken from it
+let homeKey = '';
+function renderHome(){
+  const favs = (library || []).filter(isFav), best = (library || []).filter(b => b.s === 'read' && b.r).sort((a, b) => b.r - a.r);
+  const pick = [...favs, ...best.filter(b => !favs.includes(b))].slice(0, 3);
+  const key = pick.map(b => b.t + (b.i || '') + (libCov[bookKey(b.t, b.a)] || '')).join('|');
+  if (key === homeKey) return; homeKey = key;
+  const bg = pick[0] ? libCoverSrc(pick[0]) : '';
+  $('homeBg').style.backgroundImage = bg ? `url('${bg.replace(/'/g, '%27')}')` : '';
+  $('homeFan').innerHTML = pick.map((b, k) => `<span style="--k:${k - (pick.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('');
+  $('homeFan').hidden = !pick.length;
+  if (pick[0]) { const src = libCoverSrc(pick[0], 'S'); if (src) coverTint(src, t => applyTint(document.body, t)); }
+  else applyTint(document.body, null);
+  const need = pick.filter(b => !b.i && !(bookKey(b.t, b.a) in libCov));
+  if (need.length) fillLibCovers(need).then(() => { if (need.some(b => libCov[bookKey(b.t, b.a)])) { homeKey = ''; renderHome(); } });
+}
 function showLib(){
   favVer++;
+  try { renderHome(); } catch {}
   $('libLine').textContent = library?.length ? `${library.length} books from Goodreads` : 'No Goodreads library yet';
   $('libDo').textContent = library?.length ? 'Update' : 'Add';
   document.querySelector('.libin').hidden = !!library?.length && !addingLib;
