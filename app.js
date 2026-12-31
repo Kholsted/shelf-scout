@@ -7,23 +7,51 @@ const enc = encodeURIComponent;
 // Lists of results share their photos (a shelf picture can be shared by every book found in it): each photo is
 // saved once, beside the list, and the list points to it. If space still runs out, the list is saved without photos.
 const PACKED = new Set(['sf-results', 'sf-misses']);
+// scan photos and spine close-ups: kept in IndexedDB (room for hundreds of MB) instead of localStorage (about 5 MB on iPhone)
+const photoMem = {};
+let photoDB = null;
+const unpackPhotos = (v, t) => { for (const r of v) for (const f of ['thumb', 'crop'])
+  if (typeof r?.[f] === 'string' && r[f].startsWith('@')) r[f] = t?.[+r[f].slice(1)] || ''; };
+function photoPut(k, t){ try { photoDB.transaction('p', 'readwrite').objectStore('p').put(t, k); } catch {} }
+const photosReady = new Promise(res => {
+  try {
+    const rq = indexedDB.open('shelfscout', 1);
+    rq.onupgradeneeded = () => rq.result.createObjectStore('p');
+    rq.onerror = rq.onblocked = () => res();
+    rq.onsuccess = () => {
+      const db = rq.result, tx = db.transaction('p', 'readonly'), os = tx.objectStore('p'), got = {};
+      for (const k of PACKED) { const g = os.get(k); g.onsuccess = () => { got[k] = g.result; }; }
+      tx.oncomplete = () => { photoDB = db;
+        for (const k of PACKED) {
+          // first run after this update: move photos out of localStorage
+          const old = localStorage.getItem(k + '#photos');
+          if (got[k]) photoMem[k] = got[k];
+          else if (old) { try { photoMem[k] = JSON.parse(old); photoPut(k, photoMem[k]); } catch {} }
+          if (old && photoMem[k]) localStorage.removeItem(k + '#photos');
+        }
+        res(); };
+      tx.onerror = () => res();
+    };
+  } catch { res(); }
+});
 const store = {
   get(k){
     try {
       const v = JSON.parse(localStorage.getItem(k));
-      if (PACKED.has(k) && Array.isArray(v)) { const t = JSON.parse(localStorage.getItem(k + '#photos') || '[]');
-        for (const r of v) if (typeof r?.thumb === 'string' && r.thumb.startsWith('@')) r.thumb = t[+r.thumb.slice(1)] || ''; }
+      if (PACKED.has(k) && Array.isArray(v)) unpackPhotos(v, photoMem[k] || JSON.parse(localStorage.getItem(k + '#photos') || '[]'));
       return v;
     } catch { return null; }
   },
   set(k,v){
     try {
       if (PACKED.has(k) && Array.isArray(v)) {
-        const t = [], at = new Map();
-        const list = v.map(r => { if (!r?.thumb || r.thumb.length < 2000) return r;
-          if (!at.has(r.thumb)) { at.set(r.thumb, t.length); t.push(r.thumb); } return {...r, thumb: '@' + at.get(r.thumb)}; });
-        localStorage.removeItem(k + '#photos');
-        try { localStorage.setItem(k + '#photos', JSON.stringify(t)); } catch { list.forEach(r => { if (r?.thumb?.startsWith?.('@')) r.thumb = ''; }); }
+        // photos go to IndexedDB, which has room for them; the list itself stays small in localStorage
+        const t = [], at = new Map(), pack = x => { if (typeof x !== 'string' || x.length < 2000) return x;
+          if (!at.has(x)) { at.set(x, t.length); t.push(x); } return '@' + at.get(x); };
+        const list = v.map(r => r && (r.thumb || r.crop) ? {...r, thumb: pack(r.thumb), crop: pack(r.crop)} : r);
+        photoMem[k] = t;
+        if (photoDB) { photoPut(k, t); localStorage.removeItem(k + '#photos'); }
+        else try { localStorage.setItem(k + '#photos', JSON.stringify(t)); } catch { list.forEach(r => { if (r?.thumb?.startsWith?.('@')) r.thumb = ''; if (r?.crop?.startsWith?.('@')) r.crop = ''; }); }
         try { localStorage.setItem(k, JSON.stringify(list)); }
         catch { localStorage.setItem(k, JSON.stringify(list.map(r => ({...r, thumb: '', crop: ''})))); }
         return true;
@@ -63,7 +91,7 @@ function saveOl(){
   clearTimeout(olSaveT);
   olSaveT = setTimeout(() => {
     const keys = Object.keys(olCache);
-    if (keys.length > 700) keys.slice(0, keys.length-500).forEach(k => delete olCache[k]);
+    if (keys.length > 300) keys.slice(0, keys.length-200).forEach(k => delete olCache[k]);
     store.set('sf-ol', olCache);
   }, 800);
 }
@@ -1871,7 +1899,11 @@ async function openProfile(i){
     ${shops(r).map(([n,d,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</details>`;
   const fit = r.why?.length ? `<h2>Why it fits you</h2>${r.why.map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
   const pr = $('prof'); pr.classList.add('pro'); tintProfile(r);
-  const seen = !r.thumb ? '' : r.box ? `<h2>Where you saw it</h2>
+  const why = r.frame === 'scanned barcode' ? 'You scanned its barcode, so there\u2019s no shelf photo for it.'
+    : /^look near /.test(r.frame || '') ? `It was picked from the author\u2019s name (${esc(r.frame.replace(/^look near /, ''))}) seen on the shelf, not from its own spine, so look near that name.`
+    : !r.frame ? 'You added it by typing the title, so there\u2019s no shelf photo for it.'
+    : `Seen in ${esc(r.frame)}, but the phone ran out of room to keep that photo.`;
+  const seen = !r.thumb ? `<h2>Where you saw it</h2><p class="note">${why}</p>` : r.box ? `<h2>Where you saw it</h2>
     <div class="where">
       <figure><button class="spot" data-z="${i}" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</button><figcaption>${esc(r.frame)}. Tap to enlarge</figcaption></figure>
     </div>`
@@ -2202,7 +2234,13 @@ $('libview').addEventListener('input', e => { if (e.target.id !== 'lvq') return;
   const pos = e.target.selectionStart; renderLibView(); const q = $('lvq'); q.focus(); q.setSelectionRange(pos, pos); });
 $('libview').addEventListener('change', e => { if (e.target.id === 'lvsort') { lv.sort = e.target.value; renderLibView(); } });
 
-showLib(); render(); ready(); route();
+showLib();
+// wait (briefly) for the photos before drawing a saved scan
+Promise.race([photosReady, new Promise(r => setTimeout(r, 1500))]).then(() => {
+  results = store.get('sf-results') || []; misses = store.get('sf-misses') || [];
+  render(); route();
+});
+ready();
 
 // ---------- live scan: read spines from the camera as you move along the shelf ----------
 // The sharpest picture is read each time the view has moved on, on the phone. Each picture's full reading is kept,
