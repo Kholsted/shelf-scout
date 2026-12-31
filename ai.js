@@ -117,6 +117,26 @@ Reply with only JSON: {"picks":[{"id":0,"score":82,"why":"","year":1969,"pages":
       year: num(p.year), pages: num(p.pages), subjects: list(p.genres).map(s => s.toLowerCase())}));
   }
 
+
+  // the fast path: one request per few pictures reads the spines AND scores each book for this reader,
+  // in short keys so Claude writes as little as possible (writing is most of the wait)
+  function scanPrompt(n, tasteText){
+    return `You help someone choose books from a used bookstore's shelves. Below is their Goodreads history, then ${n} photo${n > 1 ? 's' : ''} numbered 1 to ${n} (some are slices of one long shelf picture).
+
+${tasteText}
+
+Find every book in the photos whose title you can read: spines on shelves (often sideways: read them carefully), spines in stacks, covers face up. Use the lettering you can see, and your knowledge of real books, to work out the exact book: a partial or worn title plus an author's name is usually enough. Never invent a book you can't see.
+For each book give: "f" photo number; "t" its proper full title; "a" author; "c" confidence "h", "m" or "l"; "x" where the whole spine or cover is, [left, top, right, bottom] as fractions 0 to 1 of that photo; "s" 0 to 100, how likely this reader is to enjoy it (favourites count most, then authors, genres and styles they rate highly; lower for what resembles books they disliked; boost their want-to-read list); "w" why, at most 14 words, naming one of their books or authors where possible; "y" year first published; "g" up to 3 lowercase genres.
+For spines with lettering you can't turn into a book, add {"f","t":the text you can read,"x"} to "u". Ignore price stickers, shelf labels and signs.
+Reply with only JSON: {"b":[{"f":1,"t":"The Left Hand of Darkness","a":"Ursula K. Le Guin","c":"h","x":[0.31,0.08,0.36,0.93],"s":82,"w":"Thoughtful sci-fi like your 5★ Dune","y":1969,"g":["science fiction"]}],"u":[{"f":1,"t":"HARRY POT","x":[0.5,0.1,0.55,0.9]}]}`;
+  }
+  async function scan(blobs, tasteText, signal){
+    const r = await ask(scanPrompt(blobs.length, tasteText), {images: blobs, signal});
+    const conf = {h: 'high', m: 'medium', l: 'low'};
+    return {books: (Array.isArray(r?.b) ? r.b : []).filter(x => x?.t).map(x => ({frame: +x.f || 1, title: String(x.t), author: String(x.a || ''), confidence: conf[x.c] || 'medium', box: x.x,
+        score: Number.isFinite(+x.s) && x.s !== '' && x.s != null ? Math.max(1, Math.min(99, Math.round(+x.s))) : null, why: String(x.w || '').replace(/\.$/, ''), year: num(x.y), genres: list(x.g)})),
+      unread: (Array.isArray(r?.u) ? r.u : []).filter(x => x?.t).map(x => ({frame: +x.f || 1, text: String(x.t), box: x.x}))};
+  }
   // Goodreads screenshots, for people without the .csv export
   async function shots(blobs){
     const r = await ask(`These ${blobs.length} image${blobs.length > 1 ? 's are' : ' is a'} screenshot${blobs.length > 1 ? 's' : ''} of a person's Goodreads book list. Extract every book shown. For each: the full title, the author, the person's own star rating (0 if they haven't rated it; their rating, not the average rating), and the shelf: "read", "to-read" (Want to Read) or "currently-reading". If the shelf isn't shown, use "read" when they gave a rating, otherwise "to-read". Skip books you can't read clearly; never invent any.
@@ -125,5 +145,5 @@ Reply with only JSON: {"books":[{"title":"Piranesi","author":"Susanna Clarke","r
       r: Math.max(0, Math.min(5, Math.round(+x.rating || 0))), s: ['read', 'to-read', 'currently-reading'].includes(x.shelf) ? x.shelf : (+x.rating ? 'read' : 'to-read'), sh: ''}));
   }
 
-  return {ready, ask, msg, doc, search, describe, subjects, profile, read, rank, shots, get maxImg(){ return maxImg; }, get sample(){ return sample; }};
+  return {ready, ask, msg, doc, search, describe, subjects, profile, read, rank, shots, scan, taste, get maxImg(){ return maxImg; }, get sample(){ return sample; }};
 })();

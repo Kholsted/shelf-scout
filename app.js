@@ -1360,7 +1360,7 @@ $('scan').onclick = async () => {
   const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; shots.clear(); prog.style.width = '0';
   const setP = f => prog.style.width = Math.round(f*100) + '%';
   try {
-    if (library?.length) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
+    if (library?.length && !AI) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
     const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
     st.textContent = 'Pulling frames from your video…';
     const fr = panoNext ? [panoNext] : await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
@@ -1419,29 +1419,40 @@ $('scan').onclick = async () => {
     store.set('sf-results', results);
     setP(1);
     const nRead = results.filter(isRead).length;
-    st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
+    st.innerHTML = `Done${AI && aiTook ? ` in ${aiTook} seconds` : ''}. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
     render(); $('results').scrollIntoView({behavior: smooth});
+    // Claude edition: the best matches' profiles are written now, so tapping one opens at once
+    if (AI) results.filter(r => !isRead(r)).slice(0, 3).forEach(r => profileData(r).catch(() => {}));
   } catch (e) {
     if (e?.code === 'cancelled') st.textContent = 'Stopped.';
     else { st.innerHTML = `<span class="err">${esc(e.message || 'Something went wrong.')}</span>`; if (results.length) render(); }
   } finally { $('stop').hidden = true; ready(); }
 };
 // ---------- Claude edition: Claude reads the photos ----------
+let aiTook = 0;
 async function aiScan(fr, st, setP, signal){
-  const units = [], cvs = new Map(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .88));
-  st.textContent = 'Getting your pictures ready for Claude…';
-  for (const f of fr){
-    if (signal.aborted) throw {code: 'cancelled'};
-    const cv = f.canvas || await loadImage(f.file, 2000); cvs.set(f, cv);
-    // every spine on the shelf, found from its edges: one Claude can't name still becomes a card (photos and shelf pictures only)
-    if (f.file || f.pano) try { f.segs = SpineSeg.findCanvas(cv, []).filter(sp => sp.conf >= 50); f.segCrops = f.segs.map(sp => cropSpine(cv, padBox(sp.box))); } catch { f.segs = []; }
-    // a long shelf picture goes in overlapping slices, so the spines stay big enough to read
-    const W = cv.width, H = cv.height, tw = Math.min(W, Math.round(1.6*H)), n = tw >= W ? 1 : Math.ceil((W - tw)/(tw*.8)) + 1;
-    for (let k = 0; k < n; k++){
-      const x0 = n > 1 ? Math.round(k*(W - tw)/(n - 1)) : 0, sc = Math.min(1, 1600/Math.max(tw, H)), c = document.createElement('canvas');
-      c.width = Math.round(tw*sc); c.height = Math.round(H*sc); c.getContext('2d').drawImage(cv, x0, 0, tw, H, 0, 0, c.width, c.height);
-      units.push({f, blob: await jpg(c), ox: x0/W, ow: tw/W});
-    }
+  const t0 = Date.now(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .85));
+  const tasteText = AI.taste(library, isFav), per = AI.maxImg;
+  const found = new Map(), raw = [], cvs = new Map(), rankc = {high: 3, medium: 2, low: 1};
+  misses = []; results = []; tab = 'new';
+  // a picture as Claude gets it: a phone photo in two overlapping halves (twice the detail on each spine),
+  // a long shelf picture in overlapping slices; each at most 1600 px, which is what Claude reads at
+  const cut = (cv, sx, sy, sw, sh) => { const k = Math.min(1, 1600/Math.max(sw, sh)), c = document.createElement('canvas');
+    c.width = Math.round(sw*k); c.height = Math.round(sh*k); c.getContext('2d').drawImage(cv, sx, sy, sw, sh, 0, 0, c.width, c.height); return c; };
+  async function slices(f){
+    const cv = f.canvas || await loadImage(f.file, 3200); cvs.set(f, cv);
+    const W = cv.width, H = cv.height, out = [];
+    if (W/H > 2.2) {   // a long shelf picture
+      const tw = Math.round(1.6*H), n = Math.ceil((W - tw)/(tw*.8)) + 1;
+      for (let k = 0; k < n; k++){ const x0 = Math.round(k*(W - tw)/(n - 1)); out.push({f, ox: x0/W, ow: tw/W, oy: 0, oh: 1, c: cut(cv, x0, 0, tw, H)}); }
+    } else if (Math.max(W, H) >= 1800) {   // a photo: two halves along its long side, overlapping by a sixth
+      const s = .58;
+      if (W >= H) for (const o of [0, 1 - s]) out.push({f, ox: o, ow: s, oy: 0, oh: 1, c: cut(cv, o*W, 0, s*W, H)});
+      else for (const o of [0, 1 - s]) out.push({f, ox: 0, ow: 1, oy: o, oh: s, c: cut(cv, 0, o*H, W, s*H)});
+    } else out.push({f, ox: 0, ow: 1, oy: 0, oh: 1, c: cut(cv, 0, 0, W, H)});
+    for (const u of out) { u.blob = await jpg(u.c); u.c = null; }
+    cvs.set(f, shrink(cv, f.pano ? 4000 : 1800)); f.canvas = null;   // a smaller copy is enough for the close-ups
+    return out;
   }
   // Claude's [left, top, right, bottom] in a slice, checked, as a box in the whole picture
   const toBox = (a, u) => {
@@ -1451,80 +1462,67 @@ async function aiScan(fr, st, setP, signal){
     if (x1 < x0) [x0, x1] = [x1, x0]; if (y1 < y0) [y0, y1] = [y1, y0];
     if (x1 - x0 < .004 || y1 - y0 < .004) return null;
     const cl = v => Math.min(1, Math.max(0, v));
-    return {x0: cl(u.ox + x0*u.ow), y0: cl(y0), x1: cl(u.ox + x1*u.ow), y1: cl(y1)};
+    return {x0: cl(u.ox + x0*u.ow), y0: cl(u.oy + y0*u.oh), x1: cl(u.ox + x1*u.ow), y1: cl(u.oy + y1*u.oh)};
   };
-  const found = new Map(), raw = [], rankc = {high: 3, medium: 2, low: 1};
-  const batches = []; for (let i = 0; i < units.length; i += AI.maxImg) batches.push(units.slice(i, i + AI.maxImg));
-  let done = 0, failed = 0;
-  st.textContent = `Claude is reading the spines in ${fr.length} picture${fr.length > 1 ? 's' : ''}…`;
+  // pictures are cut while the first ones are already with Claude; three requests at a time
+  const q = [], waiting = []; let prepped = false, nb = 0, done = 0, failed = 0;
+  const put = b => { nb++; q.push(b); waiting.splice(0).forEach(w => w()); };
+  const take = async () => { while (!q.length && !prepped) await new Promise(r => waiting.push(r)); return q.shift(); };
+  const say = () => { st.textContent = `Claude is reading your shelves… ${found.size} book${found.size === 1 ? '' : 's'} found so far`; setP(.05 + (nb ? done/nb : 0)*.9); };
+  const show = () => { results = [...found.values()].sort((a, b) => b.score - a.score); render(); };
   const work = async b => {
     try {
-      const r = await AI.read(b.map(u => u.blob), signal);
-      for (const x of (Array.isArray(r?.books) ? r.books : [])){
-        if (!x?.title) continue;
-        const u = b[(+x.frame || 1) - 1] || b[0], d = AI.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
-        if (old && rankc[conf] <= rankc[old.conf]) continue;
-        found.set(d.key, {d, conf, f: u.f, box: toBox(x.box, u)});
+      const r = await AI.scan(b.map(u => u.blob), tasteText, signal);
+      for (const x of r.books){
+        const u = b[x.frame - 1] || b[0], f = u.f, d = AI.doc({title: x.title, author: x.author, year: x.year, genres: x.genres}), old = found.get(d.key);
+        if (old && rankc[x.confidence] <= rankc[old.conf]) continue;
+        const c = toCand(d, f.label, f.thumb), box = toBox(x.box, u);
+        if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
+        c.read = d.title; c.conf = x.confidence;
+        if (x.score != null) Object.assign(c, {score: x.score, why: x.why ? [x.why] : [], hits: goodSubjects(d.subjects).slice(0, 3)}); else scoreBook(c);
+        if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
+        found.set(d.key, c);
       }
-      for (const x of (Array.isArray(r?.unread) ? r.unread : [])){
-        const text = String(x?.text || '').trim(); if (!text) continue;
-        const u = b[(+x.frame || 1) - 1] || b[0]; raw.push({text, f: u.f, box: toBox(x.box, u)});
-      }
+      for (const x of r.unread) { const u = b[x.frame - 1] || b[0]; raw.push({text: x.text.trim(), f: u.f, box: toBox(x.box, u)}); }
     } catch (e) {
       if (e?.code === 'cancelled' || signal.aborted) throw {code: 'cancelled'};
       if (/limit|sign in|allowed|available/i.test(e?.message || '')) throw e;
       failed++;
     }
     b.forEach(u => u.f.el?.classList.add('done'));
-    done++; setP(.05 + done/batches.length*.8);
-    st.textContent = `Claude has read ${done} of ${batches.length} batch${batches.length > 1 ? 'es' : ''} · ${found.size} books spotted so far`;
+    done++; say(); if (found.size) show();   // books appear as each answer comes in
   };
-  const q = [...batches]; await Promise.all([0, 1].map(async () => { while (q.length && !signal.aborted) await work(q.shift()); }));
+  say();
+  const workers = [0, 1, 2].map(async () => { for (let b; (b = await take()) && !signal.aborted;) await work(b); });
+  let buf = [];
+  try {
+    for (const f of fr){
+      if (signal.aborted) break;
+      for (const u of await slices(f)) { buf.push(u); if (buf.length >= per) { put(buf); buf = []; } }
+    }
+    if (buf.length) put(buf);
+  } finally { prepped = true; waiting.splice(0).forEach(w => w()); }
+  await Promise.all(workers);
   if (signal.aborted) throw {code: 'cancelled'};
   if (!found.size && !raw.length && failed) throw new Error('Claude couldn\'t read those pictures. Try again.');
-  const cands = [...found.values()].map(({d, conf, f, box}) => {
-    const c = toCand(d, f.label, f.thumb);
-    if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
-    c.read = d.title; c.conf = conf; return c;
-  });
+  const cands = [...found.values()];
   // lettering Claude saw but couldn't name: once each, and not when it's part of a book that was found
   const known = new Set(cands.flatMap(c => [...words(c.title), ...words(c.author)]));
   const close = (a, b) => a === b || (a.length >= 4 && b.length >= 4 && a.slice(0, 4) === b.slice(0, 4));
-  const misses = [];
+  const out = [];
   for (const m of raw){
     const w = words(m.text); if (!w.length) continue;
     if (w.filter(x => [...known].some(k => close(x, k))).length >= Math.max(1, .6*w.length)) continue;
-    const same = misses.find(o => { const [a, z] = o._w.length <= w.length ? [o._w, w] : [w, o._w]; return a.filter(x => z.some(k => close(x, k))).length >= Math.max(1, .6*a.length); });
-    const f = m.f, box = m.box, item = {text: m.text, frame: f.label, thumb: f.thumb, box: box ? padBox(box) : null, crop: box ? cropSpine(cvs.get(f), padBox(box)) : '', fi: f.seq, _w: w, gb: box};
+    if (m.box && cands.some(c => c.gb && c.fi === m.f.seq && Math.min(c.gb.x1, m.box.x1) - Math.max(c.gb.x0, m.box.x0) > .5*(m.box.x1 - m.box.x0) && Math.min(c.gb.y1, m.box.y1) - Math.max(c.gb.y0, m.box.y0) > .5*(m.box.y1 - m.box.y0))) continue;
+    const same = out.find(o => { const [a, z] = o._w.length <= w.length ? [o._w, w] : [w, o._w]; return a.filter(x => z.some(k => close(x, k))).length >= Math.max(1, .6*a.length); });
+    const f = m.f, item = {text: m.text, frame: f.label, thumb: f.thumb, box: m.box ? padBox(m.box) : null, crop: m.box ? cropSpine(cvs.get(f), padBox(m.box)) : '', fi: f.seq, _w: w};
     if (same) { if (m.text.length > same.text.length) Object.assign(same, item); continue; }
-    misses.push(item);
+    out.push(item);
   }
-  // spines the spine finder outlined that Claude gave no box for: locked cards with no text, to fill in
-  for (const f of fr){
-    if (!f.segs?.length) continue;
-    const boxes = [...cands, ...misses].filter(c => c.fi === f.seq && c.gb).map(c => c.gb);
-    const covered = sp => boxes.some(b => { const o = Math.min(sp.mid.x1, b.x1) - Math.max(sp.mid.x0, b.x0), cx = (b.x0 + b.x1)/2;
-      return o >= .5*(sp.mid.x1 - sp.mid.x0) || (cx > sp.mid.x0 && cx < sp.mid.x1); });
-    f.segs.forEach((sp, k) => { if (!covered(sp)) misses.push({text: '', frame: f.label, thumb: f.thumb, box: padBox(sp.box), crop: f.segCrops?.[k] || '', fi: f.seq, unread: true, maybe: sp.conf < 75}); });
-  }
-  misses.forEach(m => { delete m._w; delete m.gb; }); cands.forEach(c => delete c.gb);
+  out.forEach(m => delete m._w); cands.forEach(c => delete c.gb);
   cvs.clear(); fr.forEach(f => f.canvas = null);
-  // Claude ranks what it found against your Goodreads history; the app's own scoring covers anything it skips
-  if (cands.length) {
-    st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your reading…`;
-    try {
-      for (const p of await AI.rank(cands.slice(0, 250), library, isFav, signal)){
-        const c = cands[p.id]; if (!c) continue;
-        Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
-        if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
-      }
-    } catch (e) { if (e?.code === 'cancelled') throw e; }
-    for (const c of cands){
-      if (c.score == null) scoreBook(c);
-      if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
-    }
-  }
-  return {cands, misses};
+  aiTook = Math.round((Date.now() - t0)/100)/10;
+  return {cands, misses: out};
 }
 // Goodreads screenshots, read by Claude (star ratings and shelves included)
 async function aiShots(imgs){
@@ -3080,5 +3078,5 @@ try {
   }
 } catch {}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
-if (library?.length) learnTaste().catch(() => {});
+if (library?.length && !AI) learnTaste().catch(() => {});
 })();
