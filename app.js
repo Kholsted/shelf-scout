@@ -1349,6 +1349,56 @@ async function readShots(imgs){
 function ready(){ $('scan').disabled = !media.length; }
 let results = store.get('sf-results') || [];
 let spotted = store.get('sf-spotted') || [];
+// ---------- the loading panel ----------
+// Numbered steps that tick off, a bar that keeps moving, the time so far and an estimate of the time left.
+// A step's code either sets a fraction (the time left is then worked out from the pace so far) or hands over
+// a live model that says, each quarter second, how far along it is and how many seconds remain.
+function makeLoader(steps){
+  const ol = $('ldSteps'), bar = $('prog'), pct = $('ldPct'), eta = $('ldEta'), found = $('ldFound');
+  ol.innerHTML = steps.map((s, i) => `<li data-s="${s.id}"><span class="ldn" aria-hidden="true">${i + 1}</span><span class="ldl">${esc(s.label)}</span><span class="ldt"></span></li>`).join('');
+  found.hidden = true; found.innerHTML = '';
+  const t0 = Date.now(), lis = [...ol.children]; let cur = -1, stepT = t0, target = 0, shown = 0, live = null, rate = null, fin = false;
+  const fmt = s => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.floor(s/60)} min ${String(Math.round(s % 60)).padStart(2, '0')} s`;
+  const left = s => s == null || !isFinite(s) ? 'Working out the time left…' : s < 4 ? 'Almost done' : s < 60 ? `About ${Math.ceil(s/5)*5} seconds left` : `About ${Math.round(s/60) || 1} minute${Math.round(s/60) > 1 ? 's' : ''} left`;
+  const tick = () => {
+    if (fin) return;
+    const now = Date.now(), el = (now - t0)/1000; let secs = null;
+    if (live) { try { const m = live(); if (m) { target = Math.max(target, Math.min(.99, m.f)); secs = m.eta; } } catch {} }
+    else if (target > .06 && el > 3) {   // the pace so far, smoothed so the estimate doesn't jump about
+      const r = el*(1 - target)/target; rate = rate == null ? r : rate*.85 + r*.15; secs = rate;
+    }
+    shown += (target - shown)*.25; if (target - shown < .002) shown = target;
+    bar.style.width = (shown*100).toFixed(1) + '%'; pct.textContent = Math.floor(shown*100) + '%';
+    eta.innerHTML = `${esc(left(secs))} <span class="ldel">· ${fmt(el)} so far</span>`;
+    if (cur >= 0) lis[cur].querySelector('.ldt').textContent = fmt((now - stepT)/1000);
+  };
+  const timer = setInterval(tick, 250);
+  return {
+    step(id){
+      const i = steps.findIndex(s => s.id === id); if (i < 0 || i === cur) return;
+      const now = Date.now();
+      if (cur >= 0) lis[cur].querySelector('.ldt').textContent = fmt((now - stepT)/1000);   // how long the finished step took
+      lis.forEach((li, k) => li.className = k < i ? (k === cur || li.classList.contains('done') ? 'done' : 'done skip') : k === i ? 'now' : '');
+      cur = i; stepT = now; live = null; rate = null; tick();
+    },
+    set(f){ target = Math.max(target, Math.min(1, f)); },
+    live(fn){ live = fn; rate = null; },
+    found(n, title){
+      if (!n) return; found.hidden = false;
+      found.innerHTML = `<b>${n}</b> book${n === 1 ? '' : 's'} found so far${title ? `<span class="ldlast">Just found: <i>${esc(title)}</i></span>` : ''}`;
+    },
+    done(ok){
+      if (ok) { target = shown = 1; found.innerHTML = found.innerHTML.replace(' found so far', ' found').replace(/<span class="ldlast">.*<\/span>/, ''); if (cur >= 0) lis[cur].querySelector('.ldt').textContent = fmt((Date.now() - stepT)/1000); lis.forEach(li => li.className = 'done'); }
+      else lis.forEach(li => li.classList.remove('now'));
+      tick(); fin = true; clearInterval(timer);
+      const el = (Date.now() - t0)/1000;
+      bar.style.width = (shown*100) + '%'; pct.textContent = ok ? '100%' : Math.floor(shown*100) + '%';
+      eta.textContent = ok ? `Finished in ${fmt(el)}` : `Stopped after ${fmt(el)}`;
+    },
+    stop(){ fin = true; clearInterval(timer); }
+  };
+}
+let LD = null;
 let misses = store.get('sf-misses') || [];   // spines read but not matched to a book
 let tab = 'new';   // which group of results is showing: new, want, read or authors
 let ctl = null;
@@ -1357,12 +1407,20 @@ $('scan').onclick = async () => {
   ctl = new AbortController(); const signal = ctl.signal;
   $('scan').disabled = true; $('stop').hidden = false; $('status').hidden = false;
   $('status').scrollIntoView({behavior: smooth, block: 'center'});
-  const st = $('statusText'), prog = $('prog'), strip = $('strip'); strip.innerHTML = ''; shots.clear(); prog.style.width = '0';
-  const setP = f => prog.style.width = Math.round(f*100) + '%';
+  const st = $('statusText'), strip = $('strip'); strip.innerHTML = ''; shots.clear();
+  LD?.stop();
+  const media = [...($('vid').files || [])], isVid = !panoNext && media.some(f => f.type.startsWith('video'));
+  const L = LD = makeLoader([
+    ...(library?.length && !AI ? [{id: 'taste', label: 'Learning your taste'}] : []),
+    {id: 'photos', label: panoNext ? 'Preparing your shelf picture' : isVid ? 'Picking the sharpest moments' : 'Preparing your photos'},
+    ...(AI ? [{id: 'read', label: 'Claude reads every spine'}, {id: 'rank', label: 'Matching books to your taste'}]
+           : [{id: 'reader', label: 'Starting the spine reader'}, {id: 'read', label: 'Reading every spine'}, {id: 'lookup', label: 'Looking up the books'}])
+  ]);
+  const setP = f => L.set(f);
   try {
-    if (library?.length && !AI) { st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
+    if (library?.length && !AI) { L.step('taste'); st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
     const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
-    st.textContent = 'Pulling frames from your video…';
+    L.step('photos'); st.textContent = isVid ? 'Pulling frames from your video…' : 'Getting your photos ready…';
     const fr = panoNext ? [panoNext] : await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
       (p, kind) => { st.textContent = kind === 'stitch' ? `Stitching your video into one shelf picture… ${Math.round(p*100)}%` : `Finding the sharpest moments in your video… ${Math.round(p*100)}%`; });
     if (panoNext) { const f = panoNext; panoNext = null; const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; }
@@ -1372,7 +1430,7 @@ $('scan').onclick = async () => {
     let cands, authors = [], miss;
     if (AI) ({cands, misses: miss} = await aiScan(fr, st, setP, signal));
     else {
-      st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
+      L.step('reader'); st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
       try {
         await PaddleReader.load(p => { st.textContent = p < 1 ? `Downloading the spine reader (first time only)… ${Math.round(p*100)}%` : 'Starting the spine reader…'; setP(.1*p); });
         engine = 'paddle';
@@ -1384,13 +1442,14 @@ $('scan').onclick = async () => {
       }
 
       await dictP;
+      L.step('read');
       const M = makeMatcher();
       for (let i=0;i<fr.length && !signal.aborted;i++){
         const f = fr[i];
         // photos are loaded for reading only now, one at a time, to spare the phone's memory
         const cv = f.canvas || await loadImage(f.file, 2400);
         const ls = await readFrame(cv, signal, p => {
-          st.textContent = `Reading spines in ${fr.length>1 ? `frame ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}% · ${M.found.size} books found so far`;
+          st.textContent = `Reading spines in ${fr.length>1 ? `photo ${i+1} of ${fr.length}` : 'your photo'}… ${Math.round(p*100)}%`; L.found(M.found.size);
           setP(.1 + (i+p)/fr.length*.75);
         }, fr.length > 6 ? SIZES.slice(0,1) : SIZES); // long videos: one size, to keep the scan quick
         M.add(f, ls, engine === 'paddle');
@@ -1407,6 +1466,7 @@ $('scan').onclick = async () => {
         f.el?.classList.add('done'); f.canvas = null;
       }
       if (signal.aborted) throw {code:'cancelled'};
+      L.step('lookup'); setP(.86);
       await secondLook(M, fr, t => st.textContent = t, signal);
       if (signal.aborted) throw {code:'cancelled'};
       ({cands, authors, misses: miss} = await M.finish(t => st.textContent = t));
@@ -1417,13 +1477,14 @@ $('scan').onclick = async () => {
     store.set('sf-spotted', spotted);
     results = (AI ? cands : cands.map(scoreBook)).sort((a,b) => b.score-a.score); tab = 'new';
     store.set('sf-results', results);
-    setP(1);
+    L.done(true);
     const nRead = results.filter(isRead).length;
-    st.innerHTML = `Done${AI && aiTook ? ` in ${aiTook} seconds` : ''}. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
+    st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
     render(); $('results').scrollIntoView({behavior: smooth});
     // Claude edition: the best matches' profiles are written now, so tapping one opens at once
     if (AI) results.filter(r => !isRead(r)).slice(0, 3).forEach(r => profileData(r).catch(() => {}));
   } catch (e) {
+    L.done(false);
     if (e?.code === 'cancelled') st.textContent = 'Stopped.';
     else { st.innerHTML = `<span class="err">${esc(e.message || 'Something went wrong.')}</span>`; if (results.length) render(); }
   } finally { $('stop').hidden = true; ready(); }
@@ -1431,6 +1492,7 @@ $('scan').onclick = async () => {
 // ---------- Claude edition: Claude reads the photos ----------
 let aiTook = 0;
 async function aiScan(fr, st, setP, signal){
+  const L = LD;
   const t0 = Date.now(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .85));
   const per = AI.maxImg;
   const found = new Map(), raw = [], cvs = new Map(), rankc = {high: 3, medium: 2, low: 1};
@@ -1463,11 +1525,23 @@ async function aiScan(fr, st, setP, signal){
   const q = [], waiting = []; let prepped = false, nb = 0, done = 0, failed = 0;
   const put = b => { nb++; q.push(b); waiting.splice(0).forEach(w => w()); };
   const take = async () => { while (!q.length && !prepped) await new Promise(r => waiting.push(r)); return q.shift(); };
-  let lastErr = null;
-  const say = () => { st.textContent = `Claude is reading your shelves… ${found.size} book${found.size === 1 ? '' : 's'} found so far`; setP(.05 + (nb ? done/nb : 0)*.8); };
+  let lastErr = null, latest = '';
+  // how long one request and the ranking usually take, learned from earlier scans on this phone
+  const tm = Object.assign({req: 20, rank: 8}, store.get('sf-aitime') || {}), took = [], flying = new Map();
+  const guessN = () => prepped ? nb : Math.max(nb, Math.ceil(fr.length/per));
+  const model = () => {
+    const now = Date.now(), N = guessN(); if (!N) return null;
+    let work = (N - done - flying.size)*tm.req, partial = 0;   // seconds of Claude time still to come
+    for (const t of flying.values()) { const e = (now - t)/1000; work += Math.max(2, tm.req - e); partial += Math.min(.92, e/tm.req); }
+    const secs = work/Math.min(2, Math.max(1, N - done)) + tm.rank;
+    return {f: .04 + .8*(done + partial)/N, eta: secs};
+  };
+  const say = () => { st.textContent = done ? `${done} of ${guessN()} batch${guessN() > 1 ? 'es' : ''} of photos read` : `Sending your photos to Claude…`; L.found(found.size, latest); };
   const work = async b => {
     try {
-      const r = await AI.read(b.map(u => u.blob), signal);
+      const t1 = Date.now(); flying.set(b, t1);
+      const r = await AI.read(b.map(u => u.blob), signal).finally(() => flying.delete(b));
+      took.push((Date.now() - t1)/1000);
       for (const x of (Array.isArray(r?.books) ? r.books : [])){
         if (!x?.title) continue;
         const u = b[(+x.frame || 1) - 1] || b[0], f = u.f, d = AI.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
@@ -1475,7 +1549,7 @@ async function aiScan(fr, st, setP, signal){
         const c = toCand(d, f.label, f.thumb), box = toBox(x.box, u);
         if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
         c.read = d.title; c.conf = conf;
-        found.set(d.key, c);
+        found.set(d.key, c); latest = d.title;
       }
       for (const x of (Array.isArray(r?.unread) ? r.unread : [])) { const text = String(x?.text || '').trim(); if (!text) continue; const u = b[(+x.frame || 1) - 1] || b[0]; raw.push({text, f: u.f, box: toBox(x.box, u)}); }
     } catch (e) {
@@ -1486,7 +1560,7 @@ async function aiScan(fr, st, setP, signal){
     b.forEach(u => u.f.el?.classList.add('done'));
     done++; say();
   };
-  say();
+  L.step('read'); L.live(model); say();
   const workers = [0, 1].map(async () => { for (let b; (b = await take()) && !signal.aborted;) await work(b); });
   let buf = [];
   try {
@@ -1517,19 +1591,23 @@ async function aiScan(fr, st, setP, signal){
   cvs.clear(); fr.forEach(f => f.canvas = null);
   // Claude ranks what it found against your Goodreads history in one short request; the app's own scoring covers anything it skips
   if (cands.length) {
-    st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your reading…`; setP(.9);
+    L.step('rank'); st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your Goodreads ratings…`;
+    const tr = Date.now(); L.live(() => { const e = (Date.now() - tr)/1000; return {f: .85 + .14*Math.min(.95, e/tm.rank), eta: Math.max(1, tm.rank - e)}; });
     try {
       for (const p of await AI.rank(cands.slice(0, 250), library, isFav, signal)){
         const c = cands[p.id]; if (!c) continue;
         Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
         if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
       }
+      tm.rank = tm.rank*.6 + (Date.now() - tr)/1000*.4;
     } catch (e) { if (e?.code === 'cancelled') throw e; }
     for (const c of cands){
       if (c.score == null) scoreBook(c);
       if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
     }
   }
+  if (took.length) tm.req = tm.req*.6 + took.reduce((a, b) => a + b, 0)/took.length*.4;
+  store.set('sf-aitime', {req: Math.round(tm.req*10)/10, rank: Math.round(tm.rank*10)/10});
   aiTook = Math.round((Date.now() - t0)/100)/10;
   return {cands, misses: out};
 }
@@ -1611,7 +1689,7 @@ function render(){
 // the shelf as it was seen, scrolling sideways: every book found is outlined where it stands, and the ones
 // matching 60% or more are lit up with their match. Tapping one opens its profile.
 const HOT = 60;
-let carKey = '';
+let carKey = '', shelfOpen = false;
 function shelfCar(){
   const el = $('shelfcar'), shots = new Map();
   results.forEach((r, i) => { if (!r.thumb || !r.box) return; if (!shots.has(r.thumb)) shots.set(r.thumb, {label: r.frame, books: []}); shots.get(r.thumb).books.push(i); });
@@ -1623,9 +1701,13 @@ function shelfCar(){
   let n = 0;
   const b = (r, i) => { const x = r.box, on = !isRead(r) && r.score >= HOT;
     return `<a class="hl${on ? ' hot' : ''}${isRead(r) ? ' rd' : ''}" href="#book-${i}" style="--i:${on ? n++ : 0};left:${(x.x0*100).toFixed(2)}%;top:${(x.y0*100).toFixed(2)}%;width:${((x.x1-x.x0)*100).toFixed(2)}%;height:${((x.y1-x.y0)*100).toFixed(2)}%" aria-label="${esc(`${r.title}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">${on ? `<b>${r.score}%</b>` : ''}</a>`; };
-  el.innerHTML = `<p class="note carnote">${hot ? `<b>${hot}</b> book${hot === 1 ? '' : 's'} here match${hot === 1 ? 'es' : ''} you ${HOT}% or more, lit up below.` : `Nothing here matches you ${HOT}% or more. Every book found is outlined.`} Scroll along the shelf and tap a book to see it.</p>
+  const nOut = [...shots.values()].reduce((a, x) => a + x.books.length, 0);
+  // folded away under a button: the carousel above already shows every book; the shelf is there to see where each one stands
+  el.innerHTML = `<details class="shelffold"${shelfOpen ? ' open' : ''}><summary><span class="sfl">View shel${shots.size > 1 ? 'ves' : 'f'}</span>
+      <span class="sfs">${shots.size > 1 ? `${shots.size} photos · ` : ''}${nOut} book${nOut === 1 ? '' : 's'} outlined${hot ? ` · <b>${hot}</b> match${hot === 1 ? 'es' : ''} ${HOT}%+` : ''}</span><i class="lchev" aria-hidden="true"></i></summary>
+    <p class="note carnote">${hot ? `Books matching you ${HOT}% or more are lit up with their match.` : `Nothing here matches you ${HOT}% or more. Every book found is outlined.`} Scroll along the shelf and tap a book to see it.</p>
     <div class="car" tabindex="0" aria-label="Your shelf, scrolling sideways">${[...shots].map(([t, s]) =>
-      `<figure class="carf"><img src="${esc(t)}" alt="${esc(s.label)}" draggable="false">${s.books.map(i => b(results[i], i)).join('')}</figure>`).join('')}</div>`;
+      `<figure class="carf"><img src="${esc(t)}" alt="${esc(s.label)}" draggable="false">${s.books.map(i => b(results[i], i)).join('')}</figure>`).join('')}</div></details>`;
   el.hidden = false;
   // the shelf glides in from its start to the best match, like a camera sweeping along it; the matches light up
   // one after another as it goes (or, with reduced motion, it simply opens at the best match)
@@ -1644,7 +1726,11 @@ function shelfCar(){
     setTimeout(() => requestAnimationFrame(step), 350);
   };
   el.classList.remove('lit');
-  if (img && !img.complete) img.addEventListener('load', go, {once: true}); else requestAnimationFrame(go);
+  // the sweep plays when the shelf is opened (and the photo has loaded)
+  const play = () => { if (img && !img.complete) img.addEventListener('load', go, {once: true}); else requestAnimationFrame(go); };
+  const fold = el.querySelector('.shelffold');
+  fold.addEventListener('toggle', () => { shelfOpen = fold.open; if (fold.open) play(); else el.classList.remove('lit'); });
+  if (fold.open) play();
 }
 // top picks: the best matches as cards on a curve. The middle card faces you and glows; the others turn away
 // and sink back the further they are from it. Native scrolling does the swiping and snapping, so it feels
@@ -3073,6 +3159,7 @@ if (AI) {
   document.querySelectorAll('a[href*="claude.ai/artifact"]').forEach(l => { l.href = 'https://kholsted.github.io/shelf-scout/'; l.textContent = 'No Claude account? Use the free version, which works for anyone'; });
   $('pnOld')?.closest('p')?.remove();
   document.documentElement.classList.add('ai');
+  const foot = document.querySelector('footer'); if (foot) foot.textContent = 'Spines read and books described by Claude, on your own Claude account. Details come from what Claude knows, so check anything important.';
 }
 // after an update, say so: the page can look the same, so the button would seem to do nothing
 try {

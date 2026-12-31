@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scan</title>
-<meta name="app-version" content="71">
+<meta name="app-version" content="72">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=69">
+<link rel="stylesheet" href="style.css?v=72">
 </head>
 <body class="noir">
 <div id="update" class="update" hidden><span>A new version of Shelf Scan is ready.</span><button id="updateBtn">Update now</button></div>
@@ -85,8 +85,13 @@
   </section>
 
   <section id="status" hidden>
-    <div id="statusText" aria-live="polite"></div>
-    <div class="bar"><i id="prog"></i></div>
+    <div class="ld">
+      <div class="ldtop"><b id="ldPct" class="ldpct">0%</b><span id="ldEta" class="ldeta">Starting…</span></div>
+      <div class="bar"><i id="prog"></i></div>
+      <ol id="ldSteps" class="ldsteps"></ol>
+      <div id="statusText" class="ldnow" aria-live="polite"></div>
+      <div id="ldFound" class="ldfound" aria-live="polite" hidden></div>
+    </div>
     <div class="strip" id="strip"></div>
     <button id="stop" class="ghost" hidden>Stop</button>
   </section>
@@ -167,7 +172,7 @@
 <script src="vendor/ort.wasm.min.js?v=13"></script>
 <script src="paddle.js?v=63"></script>
 <script src="segment.js?v=68"></script>
-<script src="app.js?v=71"></script>
+<script src="app.js?v=72"></script>
 <script src="reader.js?v=68"></script>
 </body>
 </html>
