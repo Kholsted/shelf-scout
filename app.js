@@ -1486,7 +1486,7 @@ function picksCar(){
     return {...it, k1: x.box && x.thumb ? at(x) : 1e9, k2: x.box ? (x.box.x0 + x.box.x1)/2 : 0};
   }).sort((a, b) => a.k1 - b.k1 || a.k2 - b.k2);
   const nLocked = items.filter(it => it.m).length;
-  if (items.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
+  if (!items.length) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
   const key = items.map(it => it.r ? it.r.key + it.r.score + (it.r.cover || '') : '?' + it.m.text).join();
   if (key === picksKey) return;
   picksKey = key;
@@ -1500,7 +1500,8 @@ function picksCar(){
         <span class="pkimg"><span class="pklk">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></span></span>
         <span class="pkt"><b>Not found</b><span>${esc(m.text)}</span></span>
       </a></div>`;
-  el.innerHTML = `<div class="pkhead"><h3>On this shelf</h3><span class="note">In shelf order${nLocked ? ` · ${nLocked} locked` : ''}</span></div>
+  const fromPhoto = items.some(it => (it.r || it.m).thumb);
+  el.innerHTML = `<div class="pkhead"><h3>${fromPhoto ? 'On this shelf' : 'Books you added'}</h3><span class="note">${fromPhoto ? 'In shelf order' : 'Best match first'}${nLocked ? ` · ${nLocked} locked` : ''}</span></div>
     <div class="pk" tabindex="0" aria-label="Books on this shelf in shelf order, swipe sideways"><div class="pkrow">${items.map((it, j) => it.r ? card(it.r, j) : lockCard(it, j)).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
   el.hidden = false;
   const pk = el.querySelector('.pk'), cards = [...el.querySelectorAll('.pkc')];
