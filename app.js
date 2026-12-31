@@ -1809,17 +1809,26 @@ async function profileData(r){
 }
 async function openProfile(i){
   const r = results[i]; if (!r) return;
-  const facts = [r.year && `First published ${r.year}`, r.pages && `About ${r.pages} pages`, r.avg && r.rc>=5 && `${r.avg.toFixed(1)}★ from ${r.rc} Open Library ratings`, r.ed>1 && `${r.ed} editions`].filter(Boolean);
-  const top = `<button class="link" id="pclose">Back</button>
+  const hrs = r.pages ? Math.max(1, Math.round(r.pages*1.6/60)) : 0;
+  const facts = [hrs && ['Reading time', `About ${hrs} hour${hrs>1?'s':''}`], r.avg && r.rc>=5 && ['Ratings', `${r.rc.toLocaleString()} on Open Library`], r.ed>1 && ['Editions', String(r.ed)]].filter(Boolean);
+  const bf = `https://www.bookfinder.com/search/?author=${enc(r.author||'')}&title=${enc(r.title)}&lang=en&st=sr&ac=qr`;
+  const stat = (b, s) => `<div><b>${b}</b><small>${s}</small></div>`;
+  const stats = [stat(`<span class="pring" style="--p:${r.score}"></span>${r.score}%`, 'Match'), r.avg && r.rc>=5 && stat(`${r.avg.toFixed(1)}★`, 'Rating'), r.pages && stat(r.pages, 'Pages'), r.year && stat(r.year, 'Published')].filter(Boolean);
+  const bg = r.cover ? coverUrl(r.cover, 'M') : (r.crop || '');
+  const top = `<div class="phero">
+    ${bg ? `<div class="pbg" style="background-image:url('${esc(bg)}')" aria-hidden="true"></div>` : ''}
+    <button class="pback" id="pclose">\u2039 Back</button>
     ${coverImg(r, 'L', 'pcover')}
     <h1>${esc(r.title)}</h1><p class="au">${esc(r.author || 'Unknown author')}</p>
-    <p class="pscore">${r.score} match</p>
-    ${r.lib?.s==='to-read' ? '<p class="au">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="au">You read this${r.lib.r ? ` and gave it ${r.lib.r} star${r.lib.r>1?'s':''}` : ''}</p>` : ''}`;
-  const bf = `https://www.bookfinder.com/search/?author=${enc(r.author||'')}&title=${enc(r.title)}&lang=en&st=sr&ac=qr`;
+    ${r.lib?.s==='to-read' ? '<p class="plib">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="plib">You read this${r.lib.r ? ` \u00b7 ${stars(r.lib.r)}` : ''}</p>` : ''}
+    <div class="pstats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.join('')}</div>
+    <div class="pacts"><a class="ppri" href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a><a class="psec" href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">\u2661 Goodreads</a></div>
+  </div>`;
   $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
   const buy = `<details class="stores"><summary>Check one store</summary>
     ${shops(r).map(([n,d,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</details>`;
   const fit = r.why?.length ? `<h2>Why it fits you</h2>${r.why.map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
+  const pr = $('prof'); pr.classList.add('pro'); tintProfile(r);
   const seen = !r.thumb ? '' : r.box ? `<h2>Where you saw it</h2>
     <div class="where">
       <figure><button class="spot" data-z="${i}" aria-label="Open the photo">${markedImg(r.thumb, r.box)}</button><figcaption>${esc(r.frame)}. Tap to enlarge</figcaption></figure>
@@ -1827,9 +1836,13 @@ async function openProfile(i){
     : `<h2>Where you saw it</h2><p>${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
   if (!$('prof').open) $('prof').showModal();
   // why it fits, what it's about, where it is on the shelf, then everything else
-  $('pbody').innerHTML = `${top}${fit}<div id="pabout"><h2>What it's about</h2><p class="ploading">Fetching the description from Open Library…</p></div>${seen}<div id="pmore"></div>${buy}`;
+  $('pbody').innerHTML = `${top}<div id="pabout"><h2>About this book</h2><p class="ploading">Fetching the description\u2026</p></div>${fit}${seen}<div id="pmore"></div>${buy}`;
   $('pclose').onclick = closeProfile;
   $('pbody').scrollTop = 0;
+  // the price button at the bottom shows once the one at the top has scrolled away
+  pr.classList.add('topbuy'); profObs?.disconnect();
+  profObs = new IntersectionObserver(([e]) => pr.classList.toggle('topbuy', e.isIntersecting), {root: $('pbody')});
+  profObs.observe($('pbody').querySelector('.pacts'));
   let P;
   try { P = await profileData(r); } catch { P = null; }
   if (location.hash !== '#book-'+i || !$('pmore')) return;
@@ -1840,8 +1853,11 @@ async function openProfile(i){
   const more = (P.more||[]).filter(d => d.key !== r.key && d.title).slice(0,6);
   const like = (P.like||[]).filter(d => d.key !== r.key && d.title && !more.some(m => m.key === d.key)).slice(0,6);
   const list = ds => `<ul class="sim">${ds.map(d => { const lb = findInLib(d.title, d.authors[0]); return `<li><a href="${esc(gr(d.title, d.authors[0]))}" target="_blank" rel="noopener">${esc(d.title)}</a>${d.authors[0] ? ` — ${esc(d.authors[0])}` : ''}${d.year ? ` (${d.year})` : ''}${lb?.s==='read' ? ` <span class="note">· you read it${lb.r ? ' '+stars(lb.r) : ''}</span>` : ''}</li>`; }).join('')}</ul>`;
-  $('pabout').innerHTML = `<h2>What it's about</h2>${desc ? paras(desc.slice(0, 1600) + (desc.length>1600 ? '…' : '')) : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
-  let h = facts.length ? `<h2>Details</h2><p>${facts.map(esc).join('. ')}.</p>` : '';
+  $('pabout').innerHTML = `<h2>About this book</h2>${desc ? `<div class="pdesc">${paras(desc.slice(0, 1600) + (desc.length>1600 ? '\u2026' : ''))}</div>${desc.length > 320 ? '<button class="pmorebtn">Read more</button>' : ''}` : `<p class="note">Open Library has no description for this one. <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Read about it on Goodreads</a>.</p>`}`;
+  const mb = $('pabout').querySelector('.pmorebtn');
+  if (mb) mb.onclick = () => { const o = $('pabout').classList.toggle('open'); mb.textContent = o ? 'Show less' : 'Read more'; };
+  if (subs.length) facts.unshift(['Genres', subs.slice(0, 3).join(' \u00b7 ')]);
+  let h = facts.length ? `<h2>Details</h2><dl class="pdl">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>` : '';
   if (subs.length) h += `<h2>Subjects and genres</h2>${chips(subs)}`;
   if (places.length || times.length) h += `<h2>Setting</h2>${chips([...places, ...times])}`;
   if (people.length) h += `<h2>Characters and people</h2>${chips(people)}`;
@@ -1851,10 +1867,48 @@ async function openProfile(i){
   h += `<p class="note" style="margin-top:24px">Details from <a href="${esc(OL + r.key)}" target="_blank" rel="noopener">Open Library</a>, a free library catalog edited by volunteers. For reviews, see <a href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">Goodreads</a>.</p>`;
   $('pmore').innerHTML = h;
 }
+// the profile takes its colours from the cover: a deep one for the backdrop, the most vivid for buttons and accents
+let profObs = null;
+const tintCache = new Map();
+function tintProfile(r){
+  const pr = $('prof'), set = t => { if (!t) { ['--pacc','--ponacc','--pbase'].forEach(k => pr.style.removeProperty(k)); return; }
+    pr.style.setProperty('--pacc', t.acc); pr.style.setProperty('--ponacc', t.on); pr.style.setProperty('--pbase', t.base); };
+  const src = r.cover ? coverUrl(r.cover, 'S') : r.crop;
+  set(null); if (!src) return;
+  if (tintCache.has(src)) return set(tintCache.get(src));
+  const im = new Image(); im.crossOrigin = 'anonymous';
+  im.onload = () => {
+    try {
+      const c = document.createElement('canvas'); c.width = 24; c.height = 36;
+      const x = c.getContext('2d', {willReadFrequently: true}); x.drawImage(im, 0, 0, 24, 36);
+      const d = x.getImageData(0, 0, 24, 36).data, px = [];
+      for (let i = 0; i < d.length; i += 4) { const [h, s, l] = hsl(d[i], d[i+1], d[i+2]); px.push({h, s, l}); }
+      // accent: the most vivid colour; backdrop: a deep version of the most common hue
+      const viv = px.reduce((a, p) => p.s*(1 - Math.abs(p.l - .5)*1.6) > a.s*(1 - Math.abs(a.l - .5)*1.6) ? p : a);
+      const bins = new Array(12).fill(0); px.forEach(p => { if (p.s > .2 && p.l > .08 && p.l < .9) bins[Math.floor(p.h*12) % 12] += p.s; });
+      const bh = bins.indexOf(Math.max(...bins)), hasHue = bins[bh] > 2;
+      let t;
+      if (viv.s < .25) t = {acc: 'hsl(40 12% 82%)', on: '#111', base: 'hsl(0 0% 22%)'};
+      else {
+        const l = Math.min(.66, Math.max(.52, viv.l)), s = Math.min(.85, Math.max(.5, viv.s));
+        const lum = l + (viv.h > .12 && viv.h < .5 ? .12 : 0);   // yellows and greens read lighter
+        t = {acc: `hsl(${Math.round(viv.h*360)} ${Math.round(s*100)}% ${Math.round(l*100)}%)`, on: lum > .62 ? '#111' : '#fff',
+             base: hasHue ? `hsl(${Math.round((bh + .5)*30)} 45% 24%)` : `hsl(${Math.round(viv.h*360)} 35% 20%)`};
+      }
+      tintCache.set(src, t); if ($('prof').open) set(t);
+    } catch { tintCache.set(src, null); }
+  };
+  im.src = src;
+}
+function hsl(r, g, b){ r /= 255; g /= 255; b /= 255; const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn)/2; let h = 0, s = 0;
+  if (mx !== mn) { const d = mx - mn; s = l > .5 ? d/(2 - mx - mn) : d/(mx + mn);
+    h = mx === r ? (g - b)/d + (g < b ? 6 : 0) : mx === g ? (b - r)/d + 2 : (r - g)/d + 4; h /= 6; }
+  return [h, s, l]; }
 // a spine still to be found: where it was seen, and its text to correct and search again
 function openMiss(mi){
   const m = misses[mi]; if (!m) return;
   if (!$('prof').open) $('prof').showModal();
+  $('prof').classList.remove('pro', 'topbuy');
   $('pbuy').innerHTML = '';
   $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
     <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>

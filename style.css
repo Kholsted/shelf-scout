@@ -201,6 +201,36 @@ label.row{display:flex;gap:12px;align-items:center;margin-top:14px;flex-wrap:wra
 .pbody .note{margin:8px 0 0}
 .pbuy{padding:12px 24px 16px;border-top:1px solid var(--line)}
 .pbuy a{text-align:center;display:flex;align-items:center;justify-content:center;min-height:56px;border-radius:12px;background:var(--acc);color:var(--onacc);font-size:1.1875rem;text-decoration:none}
+/* the profile: black, with a blurred cover across the top and colours taken from the cover */
+#prof.pro{--bg:#000;--ink:#f3efe6;--soft:#b9b3a8;--line:rgba(255,255,255,.13);--tint:rgba(255,255,255,.08);--acc:var(--pacc,#bbc191);--onacc:var(--ponacc,#211810);background:#000;color:var(--ink);color-scheme:dark}
+#prof.pro .pbody{padding-top:0}
+.phero{position:relative;margin:0 -24px;padding:0 24px 6px;text-align:center;isolation:isolate}
+.pbg{position:absolute;left:-20%;right:-20%;top:-8%;height:560px;z-index:-1;background:center/cover no-repeat var(--pbase,#222);filter:blur(36px) saturate(1.4) brightness(.62);transform:scale(1.15)}
+.phero::before{content:'';position:absolute;left:0;right:0;top:0;height:560px;z-index:-1;background:linear-gradient(rgba(0,0,0,0) 25%,#000 85%)}
+.pback{display:block;margin:0 -8px;padding:14px 8px;min-height:48px;background:none;border:0;color:#fff;font:inherit;font-weight:700;font-size:1.0625rem;text-align:left;cursor:pointer;text-shadow:0 1px 6px rgba(0,0,0,.5)}
+.phero .pcover{width:168px;height:252px;margin:8px auto 22px;border-radius:5px;box-shadow:0 24px 50px rgba(0,0,0,.75),0 0 0 1px rgba(255,255,255,.08)}
+.phero h1{margin-top:0;font-size:1.875rem;line-height:1.12;text-wrap:balance}
+.phero .au{font-size:1.0625rem}
+.plib{display:inline-block;margin:12px 0 0;padding:4px 12px;border-radius:99px;background:rgba(255,255,255,.12);font-size:.875rem;font-weight:600}
+.pstats{display:grid;margin-top:20px;background:rgba(255,255,255,.08);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px);border:1px solid rgba(255,255,255,.12);border-radius:16px}
+.pstats div{padding:11px 2px;position:relative}.pstats div+div::before{content:'';position:absolute;left:0;top:22%;bottom:22%;width:1px;background:var(--line)}
+.pstats b{display:flex;align-items:center;justify-content:center;gap:6px;font-size:1.125rem}
+.pstats small{display:block;margin-top:2px;font-size:.6875rem;color:var(--soft);text-transform:uppercase;letter-spacing:.1em}
+.pring{width:20px;height:20px;border-radius:50%;flex:none;background:conic-gradient(var(--acc) calc(var(--p)*1%),rgba(255,255,255,.2) 0)}
+.pacts{display:grid;grid-template-columns:1.25fr 1fr;gap:10px;margin-top:16px}
+.pacts a{display:flex;align-items:center;justify-content:center;min-height:52px;border-radius:14px;font-weight:700;font-size:1.0625rem;text-decoration:none}
+.ppri{background:var(--acc);color:var(--onacc)}.psec{background:rgba(255,255,255,.1);color:#fff}
+#prof.pro h2{font-size:.75rem;text-transform:uppercase;letter-spacing:.14em;color:var(--soft);margin:30px 0 10px}
+#prof.pro a{color:var(--acc)}#prof.pro .pacts a.psec{color:#fff}#prof.pro .pacts a.ppri{color:var(--onacc)}
+.pdesc{max-height:7.8em;overflow:hidden;-webkit-mask:linear-gradient(#000 60%,transparent);mask:linear-gradient(#000 60%,transparent)}
+#pabout.open .pdesc{max-height:none;-webkit-mask:none;mask:none}
+.pmorebtn{background:none;border:0;padding:6px 0;min-height:44px;color:var(--acc);font:inherit;font-weight:700;cursor:pointer}
+.pdl{display:grid;grid-template-columns:auto 1fr;gap:10px 18px;margin:0}.pdl dt{color:var(--soft)}.pdl dd{margin:0}
+#prof.pro .chip{background:rgba(255,255,255,.09)}
+#prof.pro .mark{border-color:var(--acc)}
+#prof.pro .pbuy{background:#000;transition:transform .25s,opacity .25s}
+#prof.pro .pbuy a{background:var(--acc);color:var(--onacc)}
+#prof.pro.topbuy .pbuy{position:absolute;left:0;right:0;bottom:0;transform:translateY(100%);opacity:0;pointer-events:none}
 .stores a{display:flex;justify-content:space-between;align-items:center;gap:16px;min-height:52px;padding:8px 0;border-top:1px solid var(--line);text-decoration:none}
 .stores b{text-decoration:underline;text-underline-offset:4px}
 .stores span{color:var(--soft);font-size:.9375rem;font-weight:400;text-align:right}
