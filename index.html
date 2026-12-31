@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scout</title>
-<meta name="app-version" content="64">
+<meta name="app-version" content="65">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -39,6 +39,7 @@
       <form id="addForm" class="way addrow">
         <h2><label for="addQ">A title you can see</label></h2>
         <div><input type="text" id="addQ" placeholder="e.g. The Name of the Wind" autocomplete="off"><button>Add</button></div>
+        <ul id="addSug" class="msug" aria-live="polite"></ul>
         <p id="addMsg" class="note" aria-live="polite"></p>
       </form>
       <div class="way" hidden>
@@ -165,7 +166,7 @@
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js"></script>
 <script src="vendor/ort.wasm.min.js?v=13"></script>
 <script src="paddle.js?v=63"></script>
-<script src="app.js?v=64"></script>
+<script src="app.js?v=65"></script>
 <script src="reader.js?v=40"></script>
 </body>
 </html>

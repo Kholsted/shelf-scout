@@ -1764,8 +1764,41 @@ document.addEventListener('click', e => {
   if (m) { e.preventDefault(); const x = misses[+m.dataset.m]; openPhoto(shots.get(x.frame) || {thumb: x.thumb}, x.box); }
   if (l) { location.hash = '#miss-' + l.dataset.look; }
 });
+// suggestions as you type, the same as unlocking a spine: tap one to add it
+const sugItem = (d, k) => `<li><button type="button" class="msb" data-g="${k}">
+  ${d.cover ? `<img src="${esc(coverUrl(d.cover, 'S'))}" alt="" loading="lazy">` : '<span class="msnc"></span>'}
+  <span class="mst"><b>${esc(d.title)}</b><span>${esc([d.authors[0], d.year].filter(Boolean).join(' \u00b7 '))}</span></span><span class="msgo">Add</span></button></li>`;
+{
+  let run = 0, tm = 0, guesses = [];
+  const show = async () => {
+    const q = $('addQ').value.trim(), me = ++run;
+    if (q.length < 3) { $('addSug').innerHTML = ''; return; }
+    $('addSug').classList.add('busy');
+    let g; try { g = await missGuesses(q); } catch { g = null; }
+    if (me !== run) return;
+    $('addSug').classList.remove('busy'); guesses = g || [];
+    if (!g) { $('addSug').innerHTML = ''; $('addMsg').textContent = 'Couldn\u2019t reach the book search. Check your connection.'; return; }
+    $('addMsg').textContent = g.length ? '' : 'No matches yet. Try just the title, or add the author\u2019s last name.';
+    $('addSug').innerHTML = g.map(sugItem).join('');
+  };
+  $('addQ').addEventListener('input', () => { clearTimeout(tm); $('addMsg').textContent = ''; tm = setTimeout(show, 450); });
+  $('addSug').onclick = async e => {
+    const b = e.target.closest('.msb'), doc = b && guesses[+b.dataset.g]; if (!doc) return;
+    if (results.some(r => r.key === doc.key)) { $('addMsg').textContent = `${doc.title} is already in your results.`; return; }
+    b.disabled = true; b.querySelector('.msgo').textContent = 'Adding\u2026';
+    try {
+      let d = doc; if (d.gb) d = await toOL(d) || d;
+      await learnTaste().catch(() => {});
+      if (!results.some(r => r.key === d.key)) results.push(scoreBook(toCand(d, '', '')));
+      results.sort((a, b) => b.score - a.score); store.set('sf-results', results);
+      run++; $('addQ').value = ''; $('addSug').innerHTML = ''; guesses = [];
+      $('addMsg').textContent = `Added ${d.title}${d.authors[0] ? ' by ' + d.authors[0] : ''}.`; render();
+    } catch { b.disabled = false; b.querySelector('.msgo').textContent = 'Add'; $('addMsg').textContent = 'Couldn\u2019t add that one. Check your connection and try again.'; }
+  };
+}
 $('addForm').onsubmit = async e => {
   e.preventDefault(); const q = $('addQ').value.trim(); if (!q) return;
+  $('addSug').innerHTML = '';
   $('addMsg').textContent = 'Looking it up…';
   try {
     let doc = (await searchQ(q))[0]; if (doc?.gb) doc = await toOL(doc);
