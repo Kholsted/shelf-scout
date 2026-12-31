@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scan</title>
-<meta name="app-version" content="72">
+<meta name="app-version" content="73">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=72">
+<link rel="stylesheet" href="style.css?v=73">
 </head>
 <body class="noir">
 <div id="update" class="update" hidden><span>A new version of Shelf Scan is ready.</span><button id="updateBtn">Update now</button></div>
@@ -22,6 +22,21 @@
     <h1 class="logo"><span>Shelf</span> <span>Scan</span></h1>
     <p class="tagline">Scan a bookstore shelf to find books you'll like.</p>
     <button id="liveOpen" class="big">Scan a shelf</button>
+    <button class="clbadge" id="clBadge" hidden></button>
+    <details class="other clset" id="clSet" hidden>
+      <summary>Read with Claude</summary>
+      <div class="way">
+        <p class="hint">Claude reads the spines and ranks the books instead of the built-in reader: usually more books found, and still real covers. It uses your own Anthropic API key, billed to your Anthropic account (about 2¢ per bookstore visit with Haiku). The key is saved only in this browser on this phone.</p>
+        <label for="clKey" class="clab">Your Claude API key</label>
+        <div class="clrow"><input id="clKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"><button id="clSave">Save</button></div>
+        <fieldset class="clmodel"><legend>Model</legend>
+          <label><input type="radio" name="clModel" value="haiku"> <b>Haiku</b> <span>fastest, about 2¢ a visit</span></label>
+          <label><input type="radio" name="clModel" value="sonnet"> <b>Sonnet</b> <span>reads worn spines better, about 40¢ a visit</span></label>
+        </fieldset>
+        <p id="clMsg" class="note" aria-live="polite"></p>
+        <p class="note">No key? Make one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spending limit there. <button class="link" id="clRemove" hidden>Remove my key</button></p>
+      </div>
+    </details>
     <details class="other" id="other">
       <summary>Other ways to add books</summary>
       <div class="way">
@@ -172,7 +187,8 @@
 <script src="vendor/ort.wasm.min.js?v=13"></script>
 <script src="paddle.js?v=63"></script>
 <script src="segment.js?v=68"></script>
-<script src="app.js?v=72"></script>
+<script src="ai.js?v=73"></script>
+<script src="app.js?v=73"></script>
 <script src="reader.js?v=68"></script>
 </body>
 </html>

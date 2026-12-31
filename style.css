@@ -543,3 +543,9 @@ body.noir .logo{color:var(--acc)}
 .ldlast{display:block;color:var(--soft);font-size:.875rem;margin-top:2px;animation:ldin .4s ease}
 @keyframes ldin{from{opacity:0;transform:translateY(4px)}}
 @media (prefers-reduced-motion:reduce){.ld .bar i::after,.ldlast{animation:none}.ldsteps li.now .ldn{animation:none;border-top-color:var(--acc)}}
+/* Read with Claude: key settings and the badge on the home screen */
+.clbadge{display:block;margin:10px auto 0;background:none;border:1px solid var(--line);color:var(--acc);border-radius:99px;padding:6px 14px;font-size:.875rem;font-weight:600;min-height:36px;cursor:pointer}
+.clset .clab{display:block;font-weight:600;margin:12px 0 6px}
+.clrow{display:flex;gap:8px}.clrow input{flex:1;min-width:0;font:inherit;padding:10px 12px;border-radius:10px;border:1px solid var(--edge);background:var(--card);color:var(--ink)}
+.clmodel{border:0;padding:0;margin:14px 0 0;display:grid;gap:6px}.clmodel legend{font-weight:600;margin-bottom:6px}
+.clmodel label{display:flex;gap:8px;align-items:baseline;min-height:36px}.clmodel span{color:var(--soft);font-size:.875rem}

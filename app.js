@@ -5,7 +5,9 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const enc = encodeURIComponent;
 // in the Claude artifact, Claude answers what this edition otherwise asks the internet (see ai.js)
-const AI = window.ShelfAI || null;
+// CL: Claude, either in the artifact (the viewer's account) or on this site with the person's own API key.
+// AI: only the artifact, where Claude also stands in for Open Library, Google Books and covers.
+const CL = window.ShelfAI || null, AI = CL && !CL.web ? CL : null;
 // Lists of results share their photos (a shelf picture can be shared by every book found in it): each photo is
 // saved once, beside the list, and the list points to it. If space still runs out, the list is saved without photos.
 const PACKED = new Set(['sf-results', 'sf-misses']);
@@ -1410,15 +1412,16 @@ $('scan').onclick = async () => {
   const st = $('statusText'), strip = $('strip'); strip.innerHTML = ''; shots.clear();
   LD?.stop();
   const media = [...($('vid').files || [])], isVid = !panoNext && media.some(f => f.type.startsWith('video'));
+  const useCL = !!CL?.on();
   const L = LD = makeLoader([
-    ...(library?.length && !AI ? [{id: 'taste', label: 'Learning your taste'}] : []),
+    ...(library?.length && !useCL ? [{id: 'taste', label: 'Learning your taste'}] : []),
     {id: 'photos', label: panoNext ? 'Preparing your shelf picture' : isVid ? 'Picking the sharpest moments' : 'Preparing your photos'},
-    ...(AI ? [{id: 'read', label: 'Claude reads every spine'}, {id: 'rank', label: 'Matching books to your taste'}]
+    ...(useCL ? [{id: 'read', label: 'Claude reads every spine'}, {id: 'rank', label: 'Matching books to your taste'}]
            : [{id: 'reader', label: 'Starting the spine reader'}, {id: 'read', label: 'Reading every spine'}, {id: 'lookup', label: 'Looking up the books'}])
   ]);
   const setP = f => L.set(f);
   try {
-    if (library?.length && !AI) { L.step('taste'); st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
+    if (library?.length && !useCL) { L.step('taste'); st.textContent = 'Learning your taste from your Goodreads books…'; await learnTaste((d,n) => { st.textContent = `Learning your taste… ${d} of ${n} books`; setP(d/n*.1); }); }
     const dictP = loadDict().catch(() => {});   // (fetched while the photos are read)
     L.step('photos'); st.textContent = isVid ? 'Pulling frames from your video…' : 'Getting your photos ready…';
     const fr = panoNext ? [panoNext] : await frames(signal, f => { const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; st.textContent = `Picking the sharpest frames… ${strip.children.length} kept`; },
@@ -1428,7 +1431,7 @@ $('scan').onclick = async () => {
     if (!fr.length) throw new Error('No frames could be taken from that file.');
     fr.forEach((f, i) => f.seq = i);
     let cands, authors = [], miss;
-    if (AI) ({cands, misses: miss} = await aiScan(fr, st, setP, signal));
+    if (useCL) ({cands, misses: miss} = await aiScan(fr, st, setP, signal));
     else {
       L.step('reader'); st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
       try {
@@ -1475,7 +1478,7 @@ $('scan').onclick = async () => {
     if (!cands.length && !authors.length && !misses.length) throw new Error('No book titles could be recognised. Try photos taken closer, with the spines sharp and well lit. You can also type titles in, or paste the text your phone finds in the photo, under Other ways to add books.');
     spotted = authors;
     store.set('sf-spotted', spotted);
-    results = (AI ? cands : cands.map(scoreBook)).sort((a,b) => b.score-a.score); tab = 'new';
+    results = (useCL ? cands : cands.map(scoreBook)).sort((a,b) => b.score-a.score); tab = 'new';
     store.set('sf-results', results);
     L.done(true);
     const nRead = results.filter(isRead).length;
@@ -1491,10 +1494,33 @@ $('scan').onclick = async () => {
 };
 // ---------- Claude edition: Claude reads the photos ----------
 let aiTook = 0;
+// the GitHub site with a key: Claude names each book; Google Books (then Open Library) gives its real record,
+// so it gets a cover, ratings and a full profile like any other book. Six lookups at a time; a book with no match keeps Claude's details.
+async function realRecords(cands, signal){
+  const same = (d, c) => { const a = norm(cleanTitle(d.title)), b = norm(cleanTitle(c.title)); return a === b || a.startsWith(b) || b.startsWith(a); };
+  let next = 0;
+  await Promise.all(Array.from({length: 6}, async () => {
+    while (next < cands.length && !signal.aborted) {
+      const c = cands[next++];
+      try {
+        const q = cleanTitle(c.title);
+        let d = (await gbSearch(`intitle:${q}${c.author ? ` inauthor:${c.author.split(/\s+/).pop()}` : ''}`, 5).catch(() => [])).find(d => same(d, c));
+        if (!d) {   // Open Library files translated books under the original title: match the English edition's title instead
+          const ds = await olSearch(`title=${enc(q)}${c.author ? `&author=${enc(c.author)}` : ''}`, 5).catch(() => []);
+          d = ds.find(d => same(d, c));
+          if (!d && ds.length) { const eng = await englishTitles(`${q} ${c.author || ''}`.trim()).catch(() => ({})); d = ds.find(d => eng[d.key] && same({title: eng[d.key]}, c)); }
+        }
+        if (!d) continue;
+        Object.assign(c, {key: d.key, akey: d.akey || c.akey || '', cover: d.cover || c.cover || null, avg: d.avg ?? c.avg, rc: d.rc || c.rc || 0, ed: d.ed || c.ed || 0,
+          pages: c.pages || d.pages, year: c.year || d.year, subjects: d.subjects?.length ? d.subjects : c.subjects});
+      } catch {}
+    }
+  }));
+}
 async function aiScan(fr, st, setP, signal){
   const L = LD;
   const t0 = Date.now(), jpg = c => new Promise(r => c.toBlob(r, 'image/jpeg', .85));
-  const per = AI.maxImg;
+  const per = CL.maxImg;
   const found = new Map(), raw = [], cvs = new Map(), rankc = {high: 3, medium: 2, low: 1};
   misses = []; results = []; tab = 'new';
   // a picture as Claude gets it: a photo whole, a long shelf picture in overlapping slices; each at most 1600 px
@@ -1540,11 +1566,11 @@ async function aiScan(fr, st, setP, signal){
   const work = async b => {
     try {
       const t1 = Date.now(); flying.set(b, t1);
-      const r = await AI.read(b.map(u => u.blob), signal).finally(() => flying.delete(b));
+      const r = await CL.read(b.map(u => u.blob), signal).finally(() => flying.delete(b));
       took.push((Date.now() - t1)/1000);
       for (const x of (Array.isArray(r?.books) ? r.books : [])){
         if (!x?.title) continue;
-        const u = b[(+x.frame || 1) - 1] || b[0], f = u.f, d = AI.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
+        const u = b[(+x.frame || 1) - 1] || b[0], f = u.f, d = CL.doc(x), conf = rankc[x.confidence] ? x.confidence : 'medium', old = found.get(d.key);
         if (old && rankc[conf] <= rankc[old.conf]) continue;
         const c = toCand(d, f.label, f.thumb), box = toBox(x.box, u);
         if (box) { c.box = padBox(box); c.crop = cropSpine(cvs.get(f), padBox(box)); c.fi = f.seq; c.gb = box; }
@@ -1593,16 +1619,20 @@ async function aiScan(fr, st, setP, signal){
   if (cands.length) {
     L.step('rank'); st.textContent = `Comparing ${cands.length} book${cands.length > 1 ? 's' : ''} with your Goodreads ratings…`;
     const tr = Date.now(); L.live(() => { const e = (Date.now() - tr)/1000; return {f: .85 + .14*Math.min(.95, e/tm.rank), eta: Math.max(1, tm.rank - e)}; });
+    const real = CL.web ? realRecords(cands, signal) : null;
     try {
-      for (const p of await AI.rank(cands.slice(0, 250), library, isFav, signal)){
+      for (const p of await CL.rank(cands.slice(0, 250), library, isFav, signal)){
         const c = cands[p.id]; if (!c) continue;
         Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
         if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
       }
       tm.rank = tm.rank*.6 + (Date.now() - tr)/1000*.4;
     } catch (e) { if (e?.code === 'cancelled') throw e; }
+    // covers get up to 4 seconds; any that take longer appear on their own when they arrive
+    if (real) { st.textContent = 'Finding the covers…'; await Promise.race([real, new Promise(r => setTimeout(r, 4000))]);
+      real.then(() => { if (!signal.aborted && cands.every(c => results.includes(c))) { store.set('sf-results', results); carKey = picksKey = ''; render(); } }); }
     for (const c of cands){
-      if (c.score == null) scoreBook(c);
+      if (c.score == null) { if (!c.why) c.why = []; scoreBook(c); }
       if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
     }
   }
@@ -3174,5 +3204,29 @@ try {
   }
 } catch {}
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
+// ---------- Read with Claude, with your own API key (this site only) ----------
+if (CL?.web) {
+  const box = $('clSet'), badge = $('clBadge'), msg = $('clMsg');
+  const show = () => {
+    const on = CL.on(), m = CL.model();
+    badge.hidden = !on; badge.textContent = `Claude reads your shelves · ${m === 'sonnet' ? 'Sonnet' : 'Haiku'}`;
+    $('clRemove').hidden = !on; $('clKey').value = ''; $('clKey').placeholder = on ? 'Key saved (…' + CL.key().slice(-4) + ')' : 'sk-ant-…';
+    document.querySelectorAll('input[name=clModel]').forEach(r => r.checked = r.value === m);
+    const foot = document.querySelector('footer');
+    if (foot) { foot.dataset.free ??= foot.innerHTML; foot.innerHTML = on ? 'Spines read and books ranked by Claude with your API key. Covers and book details from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a> and Google Books.' : foot.dataset.free; }
+  };
+  box.hidden = false; show();
+  badge.onclick = () => { box.open = true; box.scrollIntoView({behavior: smooth, block: 'center'}); };
+  $('clSave').onclick = async () => {
+    const k = $('clKey').value.trim();
+    if (!/^sk-ant-/.test(k)) { msg.innerHTML = '<span class="err">That doesn\u2019t look like a Claude API key. It starts with sk-ant-.</span>'; return; }
+    CL.setKey(k); msg.textContent = 'Checking the key with Claude…'; $('clSave').disabled = true;
+    try { await CL.ask('Reply with only this JSON: {"ok":true}'); msg.textContent = 'Key works. Your next scan is read by Claude.'; }
+    catch (e) { if (e?.code === 'bad_key') CL.setKey(''); msg.innerHTML = `<span class="err">${esc(e.message || 'That key didn\u2019t work.')}</span>`; }
+    finally { $('clSave').disabled = false; show(); }
+  };
+  $('clRemove').onclick = () => { CL.setKey(''); msg.textContent = 'Key removed from this phone. Scans use the built-in reader again.'; show(); };
+  document.querySelectorAll('input[name=clModel]').forEach(r => r.onchange = () => { CL.setModel(r.value); show(); });
+}
 if (library?.length && !AI) learnTaste().catch(() => {});
 })();

@@ -4,8 +4,11 @@
 // the earlier Claude version kept your Goodreads library under another name: bring it across once
 try { if (!localStorage.getItem('sf-lib') && localStorage.getItem('ss-lib')) localStorage.setItem('sf-lib', localStorage.getItem('ss-lib')); } catch {}
 window.ShelfAI = (() => {
+  // two ways to reach Claude: inside the Claude artifact, the viewer's own Claude account; on the GitHub site,
+  // an Anthropic API key the person pasted into Settings (kept only in this browser), used only to read and rank
+  const web = !window.claude;
   let sample = null, maxImg = 4;
-  const ready = (async () => {
+  const ready = web ? Promise.resolve(null) : (async () => {
     try {
       sample = await window.claude?.use?.('sample') ?? null;
       if (!sample) return null;
@@ -15,13 +18,60 @@ window.ShelfAI = (() => {
     } catch { sample = null; }
     return sample;
   })();
-  const ERR = {not_granted: 'Claude access wasn\'t allowed for this page.', rate_limited: 'You\'ve hit a Claude usage limit. Try again in a little while.',
+  const ERR = {bad_key: 'Your Claude API key wasn\'t accepted. Check it under Read with Claude.', no_credit: 'Your Anthropic account is out of credit. Add some in the Claude Console.',
+    overloaded: 'Claude is busy right now. Try again in a minute.', not_granted: 'Claude access wasn\'t allowed for this page.', rate_limited: 'You\'ve hit a Claude usage limit. Try again in a little while.',
     session_expired: 'Please sign in to Claude again.', image_rejected: 'One of the photos was rejected. Try a different one.', refused: 'Claude declined that request.'};
   const msg = e => ERR[e?.code] || e?.message || 'Something went wrong. Try again.';
+  // ---- the Anthropic API, straight from this browser with the person's own key ----
+  const KEY = 'sf-claude-key', MODEL = 'sf-claude-model';
+  const MODELS = {haiku: 'claude-haiku-5-5', sonnet: 'claude-sonnet-5-6'};
+  const key = () => { try { return localStorage.getItem(KEY) || ''; } catch { return ''; } };
+  const model = () => { try { return MODELS[localStorage.getItem(MODEL)] ? localStorage.getItem(MODEL) : 'haiku'; } catch { return 'haiku'; } };
+  const b64 = blob => new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+  // the reply read as JSON the way the artifact's sample.json does: the whole text, a fenced block, or first { to last }
+  const parse = t => {
+    const tries = [t, (t.match(/```(?:json)?\s*([\s\S]*?)```/) || [])[1]];
+    const i = t.search(/[{[]/), j = Math.max(t.lastIndexOf('}'), t.lastIndexOf(']'));
+    if (i >= 0 && j > i) tries.push(t.slice(i, j + 1));
+    for (const x of tries) { if (!x) continue; try { return JSON.parse(x); } catch {} }
+    return undefined;
+  };
+  async function api(prompt, {images, signal} = {}){
+    const k = key(); if (!k) throw {code: 'bad_key'};
+    const m = model(), sonnet = m === 'sonnet', content = [];
+    for (const b of [].concat(images || [])) content.push({type: 'image', source: {type: 'base64', media_type: /png|webp|gif/.test(b.type) ? b.type : 'image/jpeg', data: await b64(b)}});
+    content.push({type: 'text', text: prompt + '\n\nReply with only the JSON, no other text.'});
+    const body = {model: MODELS[m], max_tokens: 8192, messages: [{role: 'user', content}]};
+    // reading spines needs no long thinking: Haiku skips it, Sonnet (which always thinks) keeps it short
+    if (sonnet) Object.assign(body, {output_config: {effort: 'low'}, fallbacks: 'default'}); else body.thinking = {type: 'disabled'};
+    const headers = {'content-type': 'application/json', 'x-api-key': k, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true'};
+    if (sonnet) headers['anthropic-beta'] = 'server-side-fallback-2026-07-01';   // a refusal is retried on another model instead of failing
+    const send = () => fetch('https://api.anthropic.com/v1/messages', {method: 'POST', signal, headers, body: JSON.stringify(body)});
+    let res = await send();
+    if (res.status === 400 && sonnet) {   // if this account can't use the fallback option, ask again without it
+      const t = await res.clone().text();
+      if (/fallback|beta/i.test(t)) { delete body.fallbacks; delete headers['anthropic-beta']; res = await send(); }
+    }
+    if (!res.ok) {
+      let e = {}; try { e = (await res.json())?.error || {}; } catch {}
+      const code = res.status === 401 || res.status === 403 ? 'bad_key' : res.status === 429 ? 'rate_limited' : res.status === 529 || res.status >= 500 ? 'overloaded'
+        : /credit|billing/i.test(e.message || '') ? 'no_credit' : 'upstream_error';
+      throw {code, message: e.message || 'Claude answered ' + res.status};
+    }
+    const j = await res.json();
+    if (j.stop_reason === 'refusal') throw {code: 'refused'};
+    const text = (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
+    const v = j.stop_reason === 'max_tokens' ? undefined : parse(text);
+    if (v === undefined) throw {code: 'invalid_json', message: 'The answer was cut short or wasn\'t JSON', text};
+    return v;
+  }
   async function ask(prompt, opts = {}){
-    const s = await ready;
-    if (!s) throw new Error('Claude isn\'t available here. Open this page on claude.ai, signed in.');
-    try { return await s.json(prompt, opts); }
+    try {
+      if (web) return await api(prompt, opts);
+      const s = await ready;
+      if (!s) throw new Error('Claude isn\'t available here. Open this page on claude.ai, signed in.');
+      return await s.json(prompt, opts);
+    }
     catch (e) {
       if (e?.code === 'cancelled' || e?.name === 'AbortError') throw {code: 'cancelled'};
       const err = new Error(msg(e)); err.code = e?.code || 'unknown'; err.text = e?.text || ''; throw err;
@@ -169,5 +219,7 @@ Reply with only JSON: {"books":[{"title":"Piranesi","author":"Susanna Clarke","r
       r: Math.max(0, Math.min(5, Math.round(+x.rating || 0))), s: ['read', 'to-read', 'currently-reading'].includes(x.shelf) ? x.shelf : (+x.rating ? 'read' : 'to-read'), sh: ''}));
   }
 
-  return {ready, ask, msg, doc, search, describe, subjects, profile, read, rank, shots, scan, taste, get maxImg(){ return maxImg; }, get sample(){ return sample; }};
+  const on = () => !web || !!key();
+  return {web, on, key, model, MODELS, setKey(k){ try { k ? localStorage.setItem(KEY, k.trim()) : localStorage.removeItem(KEY); } catch {} }, setModel(m){ try { localStorage.setItem(MODEL, m); } catch {} },
+    ready, ask, msg, doc, search, describe, subjects, profile, read, rank, shots, scan, taste, get maxImg(){ return maxImg; }, get sample(){ return sample; }};
 })();

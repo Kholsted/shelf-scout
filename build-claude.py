@@ -16,7 +16,7 @@ FILES = ['app.js', 'ai.js', 'segment.js', 'reader.js', 'style.css',
 
 html = open(os.path.join(SITE, 'index.html'), encoding='utf-8').read()
 # the downloaded spine reader isn't used: Claude reads the photos
-for name in ('tesseract', 'ort.wasm', 'paddle.js'):
+for name in ('tesseract', 'ort.wasm', 'paddle.js', 'ai.js'):
     html, n = re.subn(r'<script src="[^"]*%s[^"]*"></script>\n' % re.escape(name), '', html)
     assert n == 1, name
 html, n = re.subn(r'(<script src="app\.js[^"]*"></script>)', r'<script src="ai.js"></script>\n\1', html)
