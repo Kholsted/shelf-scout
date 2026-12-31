@@ -74,10 +74,10 @@ async function detect(src){
   for (let s=0; s<nw*nh; s++){
     if (!b[s] || lab[s]) continue;
     next++; let top = 0; stack[top++] = s; lab[s] = next;
-    let x0 = nw, y0 = nh, x1 = 0, y1 = 0, area = 0, score = 0;
+    let x0 = nw, y0 = nh, x1 = 0, y1 = 0, area = 0, score = 0, mx = 0, my = 0, mxx = 0, myy = 0, mxy = 0;
     while (top){
       const i = stack[--top], x = i % nw, y = (i - x)/nw;
-      area++; score += p[i];
+      area++; score += p[i]; mx += x; my += y; mxx += x*x; myy += y*y; mxy += x*y;
       if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
       if (x > 0 && b[i-1] && !lab[i-1]) { lab[i-1] = next; stack[top++] = i-1; }
       if (x < nw-1 && b[i+1] && !lab[i+1]) { lab[i+1] = next; stack[top++] = i+1; }
@@ -88,7 +88,12 @@ async function detect(src){
     if (Math.min(bw, bh) < 3 || score/area < .5) continue;
     const d = area*1.6/(2*(bw+bh));        // grow the box a little: the map is tighter than the letters
     const sx = src.width/nw, sy = src.height/nh;
-    boxes.push({x0: Math.max(0, (x0-d)*sx), y0: Math.max(0, (y0-d)*sy), x1: Math.min(src.width, (x1+1+d)*sx), y1: Math.min(src.height, (y1+1+d)*sy)});
+    // the line's own axis: a leaning spine's text runs on a slant, and its upright box is wider than the text
+    const cx = mx/area, cy = my/area, vxx = mxx/area - cx*cx, vyy = myy/area - cy*cy, vxy = mxy/area - cx*cy;
+    const th = .5*Math.atan2(2*vxy, vxx - vyy), l1 = (vxx + vyy)/2 + Math.sqrt(((vxx - vyy)/2)**2 + vxy*vxy), l2 = Math.max(0, vxx + vyy - l1);
+    let dx = Math.cos(th)*sx, dy = Math.sin(th)*sy; const dn = Math.hypot(dx, dy) || 1; dx /= dn; dy /= dn;
+    const ax = {cx: (cx+.5)*sx, cy: (cy+.5)*sy, dx, dy, len: Math.sqrt(12*l1)*Math.hypot(Math.cos(th)*sx, Math.sin(th)*sy), wid: Math.sqrt(12*l2)*Math.hypot(Math.sin(th)*sx, Math.cos(th)*sy) + 2*d*Math.max(sx, sy)};
+    boxes.push({x0: Math.max(0, (x0-d)*sx), y0: Math.max(0, (y0-d)*sy), x1: Math.min(src.width, (x1+1+d)*sx), y1: Math.min(src.height, (y1+1+d)*sy), ax});
   }
   return boxes;
 }
@@ -142,6 +147,7 @@ async function detectLong(src, onStep){
       const lo = wide ? b.x0 : b.y0, hi = wide ? b.x1 : b.y1;
       const cut = (a > 0 && lo <= 2) || (a + T < L && hi >= T - 2);
       const g = wide ? {x0: b.x0 + a, y0: b.y0, x1: b.x1 + a, y1: b.y1} : {x0: b.x0, y0: b.y0 + a, x1: b.x1, y1: b.y1 + a};
+      if (b.ax) g.ax = {...b.ax, cx: b.ax.cx + (wide ? a : 0), cy: b.ax.cy + (wide ? 0 : a)};
       all.push({b: g, cut, mid: Math.abs((lo + hi)/2 - T/2)});
     }
     onStep?.(.25*(ti+1)/starts.length);
@@ -194,7 +200,8 @@ async function readCrop(src, b, signal){
     const sc = out.reduce((s, r) => s + r.text.replace(/[^a-z0-9]/gi, '').length*r.conf/100, 0);
     if (sc > bs) { bs = sc; best = out; }
   }
-  return best.map(r => ({...r, box: {x0: b.x0 + r.box.x0/k, y0: b.y0 + r.box.y0/k, x1: b.x0 + r.box.x1/k, y1: b.y0 + r.box.y1/k}}));
+  return best.map(r => ({...r, box: {x0: b.x0 + r.box.x0/k, y0: b.y0 + r.box.y0/k, x1: b.x0 + r.box.x1/k, y1: b.y0 + r.box.y1/k,
+    ax: r.box.ax && {...r.box.ax, cx: b.x0 + r.box.ax.cx/k, cy: b.y0 + r.box.ax.cy/k, len: r.box.ax.len/k, wid: r.box.ax.wid/k}}}));
 }
 window.PaddleReader = {load, read, readCrop, get ready(){ return !!S; }};
 })();
