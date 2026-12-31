@@ -1014,7 +1014,7 @@ function makeMatcher(){
         if (l.length > 2 && [...lastNames].some(o => o !== l && o.length > l.length && o.includes(l))) found.delete(k); }
       const cands = [...found.values()].map(({doc, frame, thumb, frameRef, gi}) => {
         const c = toCand(doc, frame, thumb), b = gi >= 0 && frameRef?.gbox?.[gi];
-        if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; }
+        if (b) { c.box = padBox(b); c.crop = frameRef.crops?.[gi] || ''; c.fi = frameRef.seq; }
         return c;
       });
       // spines that were read but didn't turn into a book
@@ -1037,7 +1037,7 @@ function makeMatcher(){
           // just the name or title of a book already found (an author's name printed apart from the title, or another frame's copy)
           if (real.filter(isKnown).length >= Math.max(1, .6*real.length)) return;
           // the same unmatched spine seen again in a later frame: keep one, the fullest reading
-          const m = {text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || '', real};
+          const m = {text, frame: f.label, thumb: f.thumb, box: padBox(b), crop: f.crops?.[gi] || '', real, fi: f.seq};
           const same = seenMiss.find(o => { const a = o.real.length <= real.length ? o.real : real, z = a === real ? o.real : real;
             return a.filter(w => z.some(k => near(w, k) || (w.length >= 4 && k.slice(0, 4) === w.slice(0, 4)))).length >= Math.max(1, .6*a.length); });
           if (same) { if (real.length > same.real.length) Object.assign(same, m); return; }
@@ -1241,6 +1241,7 @@ $('scan').onclick = async () => {
     if (panoNext) { const f = panoNext; panoNext = null; const im = new Image(); im.src = f.thumb; im.alt = f.label; im.title = 'Tap to open'; im.onclick = () => openPhoto(f); shots.set(f.label, f); strip.append(im); f.el = im; }
     if (signal.aborted) throw {code:'cancelled'};
     if (!fr.length) throw new Error('No frames could be taken from that file.');
+    fr.forEach((f, i) => f.seq = i);
     st.textContent = 'Loading the spine reader (first time only, about 20 MB)…';
     try {
       await PaddleReader.load(p => { st.textContent = p < 1 ? `Downloading the spine reader (first time only)… ${Math.round(p*100)}%` : 'Starting the spine reader…'; setP(.1*p); });
@@ -1383,17 +1384,21 @@ let picksKey = '';
 const LOCK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 1 1 6 0v3H9z"/></svg>';
 function picksCar(){
   const el = $('picks');
-  // every book: new ones by match, then ones you've read, then the spines still to be found (locked, like a game)
-  const books = [...results.filter(r => !isRead(r)), ...results.filter(isRead)].slice(0, 40);
-  const locked = misses.map((m, mi) => ({m, mi})).slice(0, 20);
-  if (books.length + locked.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
-  const key = books.map(r => r.key + r.score + (r.cover || '')).join() + '|' + locked.map(x => x.m.text).join();
+  // everything in shelf order: photo by photo, left to right along each one; locked spines in their own places.
+  // Books with no place on the shelf (typed in or scanned by barcode) come last.
+  const photoAt = new Map(), at = x => { const t = x.thumb || ''; if (!photoAt.has(t)) photoAt.set(t, photoAt.size); return x.fi ?? 1000 + photoAt.get(t); };
+  const items = [...results.slice(0, 60).map(r => ({r})), ...misses.slice(0, 30).map((m, mi) => ({m, mi}))].map(it => {
+    const x = it.r || it.m;
+    return {...it, k1: x.box && x.thumb ? at(x) : 1e9, k2: x.box ? (x.box.x0 + x.box.x1)/2 : 0};
+  }).sort((a, b) => a.k1 - b.k1 || a.k2 - b.k2);
+  const nLocked = items.filter(it => it.m).length;
+  if (items.length < 2) { el.hidden = true; el.innerHTML = ''; picksKey = ''; return; }
+  const key = items.map(it => it.r ? it.r.key + it.r.score + (it.r.cover || '') : '?' + it.m.text).join();
   if (key === picksKey) return;
   picksKey = key;
-  const unlock = justUnlocked; justUnlocked = '';
   const card = (r, j) => `<div class="pks">
-      <a class="pkc${!isRead(r) && r.score >= HOT ? ' hot' : ''}${isRead(r) ? ' rd' : ''}${r.key === unlock ? ' unlocked' : ''}" href="#book-${results.indexOf(r)}" data-j="${j}" style="--j:${j}" aria-label="${esc(`${r.title} by ${r.author || 'unknown author'}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">
-        <span class="pkimg">${coverImg(r, 'L', 'pkcov')}<span class="pkm">${r.score}%</span>${isRead(r) ? '<span class="pkread">Read</span>' : ''}${r.key === unlock ? '<span class="pkun">Unlocked!</span>' : ''}</span>
+      <a class="pkc${!isRead(r) && r.score >= HOT ? ' hot' : ''}${isRead(r) ? ' rd' : ''}" href="#book-${results.indexOf(r)}" data-j="${j}" data-k="${esc(r.key)}" style="--j:${j}" aria-label="${esc(`${r.title} by ${r.author || 'unknown author'}, ${r.score}% match${isRead(r) ? ', you read this' : ''}`)}">
+        <span class="pkimg">${coverImg(r, 'L', 'pkcov')}<span class="pkm">${r.score}%</span>${isRead(r) ? '<span class="pkread">Read</span>' : ''}</span>
         <span class="pkt"><b>${esc(r.title)}</b><span>${esc(r.author || 'Unknown author')}</span></span>
       </a></div>`;
   const lockCard = ({m, mi}, j) => `<div class="pks">
@@ -1401,9 +1406,8 @@ function picksCar(){
         <span class="pkimg"><span class="pklk">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></span></span>
         <span class="pkt"><b>Not found</b><span>${esc(m.text)}</span></span>
       </a></div>`;
-  const n = books.length;
-  el.innerHTML = `<div class="pkhead"><h3>On this shelf</h3><span class="note">${locked.length ? `${locked.length} locked` : 'Swipe'}</span></div>
-    <div class="pk" tabindex="0" aria-label="Books on this shelf, swipe sideways"><div class="pkrow">${books.map(card).join('')}${locked.map((x, k) => lockCard(x, n + k)).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
+  el.innerHTML = `<div class="pkhead"><h3>On this shelf</h3><span class="note">In shelf order${nLocked ? ` · ${nLocked} locked` : ''}</span></div>
+    <div class="pk" tabindex="0" aria-label="Books on this shelf in shelf order, swipe sideways"><div class="pkrow">${items.map((it, j) => it.r ? card(it.r, j) : lockCard(it, j)).join('')}</div></div><div class="pkfloor" aria-hidden="true"></div>`;
   el.hidden = false;
   const pk = el.querySelector('.pk'), cards = [...el.querySelectorAll('.pkc')];
   let raf = 0, mid = 0;
@@ -1427,13 +1431,12 @@ function picksCar(){
   pk.addEventListener('click', e => { const k = e.target.closest('.pkc'); if (k && !k.classList.contains('center')) { e.preventDefault(); goTo(+k.dataset.j); } });
   pk.addEventListener('keydown', e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); goTo(mid + (e.key === 'ArrowRight' ? 1 : -1)); } });
   el.classList.remove('in');
+  const back = justUnlocked; justUnlocked = '';
   requestAnimationFrame(() => {
-    const u = unlock && cards.findIndex(k => k.classList.contains('unlocked'));
-    if (u >= 0 && unlock) {
-      // the card that was just unlocked: straight to it, then the reveal plays
-      const k = cards[u].parentNode; pk.scrollLeft = k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2; lay();
-      el.scrollIntoView({behavior: smooth, block: 'center'}); navigator.vibrate?.([30, 50, 80]);
-    } else { pk.scrollLeft = 0; lay(); el.classList.add('in'); }
+    // after a locked spine is found, open where it sits on the shelf; otherwise at the start
+    const u = back ? cards.findIndex(k => k.dataset.k === back) : -1;
+    if (u >= 0) { const k = cards[u].parentNode; pk.scrollLeft = k.offsetLeft + k.offsetWidth/2 - pk.clientWidth/2; lay(); el.scrollIntoView({behavior: smooth, block: 'center'}); }
+    else { pk.scrollLeft = 0; lay(); el.classList.add('in'); }
   });
 }
 $('filter').onchange = e => { tab = e.target.value; render(); };
@@ -1631,7 +1634,7 @@ async function unlockMiss(mi, text){
   await learnTaste().catch(() => {});
   let c = results.find(r => r.key === doc.key);
   if (!c) { c = scoreBook(toCand(doc, '', '')); results.push(c); }
-  Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop});
+  Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop, fi: m.fi});
   results.sort((a, b) => b.score - a.score);
   misses.splice(mi, 1);
   store.set('sf-misses', misses); store.set('sf-results', results);
@@ -1658,7 +1661,7 @@ $('addForm').onsubmit = async e => {
     results.push(scoreBook(toCand(doc, '', '')));
     results.sort((a,b) => b.score-a.score); store.set('sf-results', results);
     const c = results.find(r => r.key === doc.key), m = misses[lookingUp];
-    if (m && lookingUp >= 0) { Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop}); misses.splice(lookingUp, 1); store.set('sf-misses', misses); store.set('sf-results', results); }
+    if (m && lookingUp >= 0) { Object.assign(c, {frame: m.frame, thumb: m.thumb, box: m.box, crop: m.crop, fi: m.fi}); misses.splice(lookingUp, 1); store.set('sf-misses', misses); store.set('sf-results', results); }
     lookingUp = -1;
     $('addQ').value = ''; $('addMsg').textContent = `Added ${doc.title}${doc.authors[0] ? ' by '+doc.authors[0] : ''}.`; render();
   } catch { $('addMsg').textContent = 'Couldn\'t reach Open Library. Check your connection.'; }
@@ -1856,7 +1859,7 @@ function openMiss(mi){
   $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
     <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
     <h1>Not found yet</h1>
-    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>. Fix the text to match the title (and author, if you can see it), then search again to unlock it.</p>
+    <p class="au">The spine was read as <b>\u201c${esc(m.text)}\u201d</b>. Fix the text to match the title (and author, if you can see it), then search again.</p>
     <form id="mform" class="mform"><label for="mq" class="vh">Title and author</label>
       <input id="mq" value="${esc(cleanQ(m.text))}" autocomplete="off" autocapitalize="words" enterkeyhint="search">
       <button id="mgo">Search again</button></form>
