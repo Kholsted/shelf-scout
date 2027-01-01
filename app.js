@@ -244,11 +244,15 @@ async function fillCovers(list){
 const coverUrl = (id, size='M') => !id ? '' : /^https?:/.test(id) ? id : `https://covers.openlibrary.org/b/id/${id}-${size}.jpg`;
 
 const JUNK = /new york times|bestseller|reviewed|nouvelles|staff pick|large print|book club|readers? guide|accessible|daisy|in library|lending|large type|open library|reading level|translations|internet archive|overdrive|nyt:|award:|series:|^general$|^fiction$|^novel|^literature$|^english|^american|^juvenile|^long now|^protected|^textbooks?$|^roman$|^ficci|^romans|^fiction in english$|^ebooks?$|^\d/;
+// one name per genre: no "genre:" tags, and the same genre in another language counts as the English one
+const GENRE_SAME = {'magia':'magic','fantastyka':'fantasy','fantasía':'fantasy','fantasia':'fantasy','fantastique':'fantasy','fantasy fiction':'fantasy','ciencia ficción':'science fiction','fantascienza':'science fiction','science-fiction':'science fiction','sf':'science fiction','horreur':'horror','terror':'horror','misterio':'mystery','romans':'romance','novela':'fiction','powieść':'fiction','roman':'fiction'};
+function cleanGenre(g){ const x = String(g).toLowerCase().replace(/^(genre|subject|category)\s*:\s*/, '').replace(/[_-]+/g, ' ').trim(); return GENRE_SAME[x] || x; }
+function genreLabel(g){ return ({litrpg:'LitRPG', gamelit:'GameLit', 'science fiction':'Science fiction', 'ya':'YA'})[g] || g[0].toUpperCase() + g.slice(1); }
 function goodSubjects(list){
   const out = new Set();
   for (const s of list||[]) for (const piece of String(s).toLowerCase().split(/,|--| - /)) {
     const p = piece.trim().replace(/\.$/,'');
-    if (p.length>2 && p.length<40 && !JUNK.test(p)) out.add(p);
+    if (p.length>2 && p.length<40 && !JUNK.test(p)) out.add(cleanGenre(p));
   }
   return [...out];
 }
@@ -355,6 +359,7 @@ function findInLib(title, author){
 
 // ---------- taste ----------
 let subjCache = store.get('sf-subj') || {};
+for (const k in subjCache) if (Array.isArray(subjCache[k])) subjCache[k] = [...new Set(subjCache[k].map(cleanGenre))];
 let taste = null, tasteP = null;
 // favourites: a Goodreads shelf with "fav" in its name, or hearted here (b.f: true/false overrides the shelf)
 // at most 8: the ones hearted here first, then the best rated from the shelf
@@ -2613,21 +2618,22 @@ function renderLibView(){
     <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
+  <nav class="ljump" aria-label="Jump to">${[['lvbooks', `Books ${list.length}`], ['lvfav', 'Favourites'], ['lvgen', 'Genres'], ['lvauth', 'Authors'], ['lvshelf', 'Shelves']].map(([id, l]) => `<button data-jump="${id}">${l}</button>`).join('')}</nav>
   <section id="lvfav"><h2>Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
     <p class="lhint">They count double a 5\u2605 book in your match %. ${favs.length < MAXFAV ? 'Tap \u2661 on any book below to add one.' : 'Tap \u2665 to remove one.'}</p>
     ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
-    <div class="lfavs">${favs.map(b => `<div class="lfav">${libCoverImg(b, 'lfcov')}${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${Array.from({length: MAXFAV - favs.length}, () => `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Empty</b></div>`).join('')}</div>
+    <div class="lfavs">${favs.map(b => `<div class="lfav">${libCoverImg(b, 'lfcov')}${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${favs.length < MAXFAV ? `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Add one</b></div>` : ''}</div>
   </section>
-  <section><h2>Genres${genres.length ? ` <span class="favcount">Top ${Math.min(5, genres.length)} of ${genres.length}</span>` : ''}</h2>
-    ${genres.length ? `<div class="chiprow">${genres.slice(0, 5).map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
-    ${genres.length > 5 ? `<details class="lmore"><summary><span class="lmo">Show all ${genres.length} genres</span><span class="lmc">Show top 5 only</span></summary><div class="chiprow">${genres.slice(5).map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div></details>` : ''}
+  <section id="lvgen"><h2>Genres${genres.length ? ` <span class="favcount">Top ${Math.min(5, genres.length)} of ${genres.length}</span>` : ''}</h2>
+    ${genres.length ? `<div class="chiprow">${genres.slice(0, 5).map(([g, n]) => chip('genre', g, genreLabel(g), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
+    ${genres.length > 5 ? `<details class="lmore"><summary><span class="lmo">Show all ${genres.length} genres</span><span class="lmc">Show top 5 only</span></summary><div class="chiprow">${genres.slice(5).map(([g, n]) => chip('genre', g, genreLabel(g), n)).join('')}</div></details>` : ''}
     ${missing ? `<p class="lhint">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a>`}</p>` : ''}
   </section>
   <details class="lsec" id="lvauth"${store.get('sf-authopen') ? ' open' : ''}><summary><h2>Authors <span class="favcount">${authors.length}</span><i class="lchev" aria-hidden="true"></i></h2>
     <span class="lpeek">${esc(authors.slice(0, 3).map(([x]) => x).join(', '))}${authors.length > 3 ? '\u2026' : ''}</span></summary>
     ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">\u2665</span>' : ''}</b><span>${o.n} read${o.k ? ` \u00b7 ${(o.r/o.k).toFixed(1)}\u2605` : ''}</span></button>`).join('')}
   </details>
-  <section><h2>Goodreads shelves</h2>
+  <section id="lvshelf"><h2>Goodreads shelves</h2>
     <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
   </section>
   <section id="lvgr"><h2>Goodreads</h2><div id="grSlot"></div></section>
@@ -2649,6 +2655,7 @@ $('libview').addEventListener('input', e => {
 $('libview').addEventListener('change', e => { if (e.target.dataset?.col) renderLibView(); });
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
+  if (t.dataset.jump) { const d = document.getElementById(t.dataset.jump); if (d?.tagName === 'DETAILS') d.open = true; d?.scrollIntoView({behavior: smooth, block: 'start'}); return; }
   if (t.dataset.clpick != null) { lv.clOpen = !lv.clOpen; renderLibView(); return; }
   if (t.dataset.grgo != null) { $('libBox').open = true; if (!addingLib) { addingLib = true; showLib(); } document.getElementById('lvgr')?.scrollIntoView({behavior: smooth, block: 'start'}); return; }
   if (t.dataset.colpick != null) { lv.colOpen = !lv.colOpen; renderLibView(); return; }

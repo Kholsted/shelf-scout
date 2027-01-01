@@ -639,3 +639,9 @@ body.noir .logo{color:var(--acc)}
 .lmore .chiprow{margin-top:8px}
 #grSlot #lib .stats,#grSlot #lib .chips,#grSlot #lib .chiprow{display:none}
 .lmore .lmc,.lmore[open] .lmo{display:none}.lmore[open] .lmc{display:inline}
+/* My library: a jump bar that stays at the top */
+.ljump{position:sticky;top:0;z-index:5;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -24px 8px;padding:10px 24px;background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+.ljump::-webkit-scrollbar{display:none}
+.ljump button{flex:0 0 auto;min-height:34px;padding:0 14px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--ink);font-size:.85rem;border:1px solid var(--line)}
+.ljump button:first-child{background:var(--acc);color:var(--onacc);border-color:transparent}
+#libview section,#libview .lsec{scroll-margin-top:64px}
