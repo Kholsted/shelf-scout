@@ -272,19 +272,28 @@ function parseCsv(file){
   }, error: () => { $('libStatus').innerHTML = '<span class="err">Could not read that file.</span>'; }});
 }
 let addingLib = false;
-// the home page: your favourite covers fanned out over a blurred one, and the app's accent taken from it
+// the covers fanned at the top of home and My library, and the one blurred behind them: the book you chose
+// (kept in the middle of the fan), or else the middle one. 'none' means a plain black background.
+const BGK = 'sf-bgbook';
+function heroBooks(pool){
+  const choice = store.get(BGK) || '';
+  const chosen = choice && choice !== 'none' ? (library || []).find(b => bookKey(b.t, b.a) === choice) : null;
+  let fan = pool.slice(0, 3);
+  if (chosen) { fan = fan.filter(b => b !== chosen).slice(0, 2); fan.splice(Math.min(1, fan.length), 0, chosen); }
+  const bg = choice === 'none' ? null : chosen || fan[fan.length === 3 ? 1 : 0] || null;
+  return {fan, bg};
+}
+// the home page: your favourite covers fanned out over a blurred one
 let homeKey = '';
 function renderHome(){
   const favs = (library || []).filter(isFav), best = (library || []).filter(b => b.s === 'read' && b.r).sort((a, b) => b.r - a.r);
-  const pick = [...favs, ...best.filter(b => !favs.includes(b))].slice(0, 3);
-  const key = pick.map(b => b.t + (b.i || '') + (libCov[bookKey(b.t, b.a)] || '')).join('|');
+  const {fan: pick, bg: bgBook} = heroBooks([...favs, ...best.filter(b => !favs.includes(b))]);
+  const key = pick.map(b => b.t + (b.i || '') + (libCov[bookKey(b.t, b.a)] || '')).join('|') + '#' + (store.get(BGK) || '');
   if (key === homeKey) return; homeKey = key;
-  const bg = pick[0] ? libCoverSrc(pick[0]) : '';
+  const bg = bgBook ? libCoverSrc(bgBook) : '';
   $('homeBg').style.backgroundImage = bg ? `url('${bg.replace(/'/g, '%27')}')` : '';
   $('homeFan').innerHTML = pick.map((b, k) => `<span style="--k:${k - (pick.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('');
   $('homeFan').hidden = !pick.length;
-  if (pick[0]) { const src = libCoverSrc(pick[0], 'S'); if (src) coverTint(src, t => applyTint(document.body, t)); }
-  else applyTint(document.body, null);
   const need = pick.filter(b => !b.i && !(bookKey(b.t, b.a) in libCov));
   if (need.length) fillLibCovers(need).then(() => { if (need.some(b => libCov[bookKey(b.t, b.a)])) { homeKey = ''; renderHome(); } });
 }
@@ -2539,9 +2548,17 @@ function renderLibView(){
   const sorters = {rating: (a,b) => (isFav(b)-isFav(a)) || (b.r-a.r) || a.t.localeCompare(b.t), title: (a,b) => cleanTitle(a.t).localeCompare(cleanTitle(b.t)), author: (a,b) => last(a.a).localeCompare(last(b.a))};
   const list = library.filter(libMatches).sort(sorters[lv.sort]), shown = lv.more ? list : list.slice(0, 40);
   const fl = lv.filter ? `<div class="active">Showing: <b>${esc(lv.filter.label)}</b> <button class="ghost" data-clear>× Clear</button></div>` : '';
-  const top = favs[0] || rated.slice().sort((a, b) => b.r - a.r)[0] || library[0];
-  const fanned = (favs.length ? favs : rated.slice().sort((a, b) => b.r - a.r)).slice(0, 3);
+  const byRating = rated.slice().sort((a, b) => b.r - a.r);
+  const {fan: fanned, bg: top} = heroBooks(favs.length ? [...favs, ...byRating.filter(b => !favs.includes(b))] : byRating.length ? byRating : library);
   const bgSrc = top ? libCoverSrc(top) : '';
+  // choosing the background: favourites first, then your best-rated books
+  const choice = store.get(BGK) || '';
+  const bgPool = [...favs, ...byRating.filter(b => !favs.includes(b))].slice(0, 30);
+  const bgOpt = b => { const k = bookKey(b.t, b.a); return `<button class="bgopt${choice === k ? ' on' : ''}" data-bg="${esc(k)}" aria-pressed="${choice === k}" aria-label="Use ${esc(cleanTitle(b.t))} as the background">${libCoverImg(b, 'lfcov', 'S')}</button>`; };
+  const picker = lv.bgOpen ? `<div class="bgpick" role="group" aria-label="Choose the background">
+      <button class="bgopt bgtxt${!choice ? ' on' : ''}" data-bg="" aria-pressed="${!choice}"><span>Automatic</span><small>the middle book</small></button>
+      <button class="bgopt bgtxt bgnone${choice === 'none' ? ' on' : ''}" data-bg="none" aria-pressed="${choice === 'none'}"><span>Plain black</span></button>
+      ${bgPool.map(bgOpt).join('')}</div>` : '';
   const stat = (b, s) => `<div><b>${b}</b><small>${s}</small></div>`;
   const lrow = b => `<div class="lrow2">${libCoverImg(b, 'lcov', 'S')}<div class="lrt"><b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span>${b.r ? `<span class="stars">${stars(b.r)}</span>` : `<span class="lshelf">${esc(shelfName(b.s))}</span>`}</div>${heart(b)}</div>`;
   el.innerHTML = `
@@ -2549,6 +2566,8 @@ function renderLibView(){
     ${bgSrc ? `<div class="pbg" style="background-image:url('${esc(bgSrc)}')" aria-hidden="true"></div>` : ''}
     ${fanned.length ? `<div class="lfan" aria-hidden="true">${fanned.map((b, k) => `<span style="--k:${k - (fanned.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('')}</div>` : ''}
     <h1>My library</h1><p class="au">${library.length} books from Goodreads</p>
+    <button class="bgbtn" data-bgpick aria-expanded="${!!lv.bgOpen}">${lv.bgOpen ? 'Done' : 'Change background'}</button>
+    ${picker}
     <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
@@ -2575,11 +2594,12 @@ function renderLibView(){
     <div id="lvlist">${shown.map(lrow).join('')}</div>
     ${list.length > shown.length ? `<button class="ghost" data-more>Show all ${list.length}</button>` : ''}
   </section>`;
-  if (top) { const src = libCoverSrc(top, 'S'); if (src) coverTint(src, t => applyTint(el, t)); }
-  fillLibCovers([...favs, ...fanned, ...shown]);
+  fillLibCovers([...favs, ...fanned, ...shown, ...(lv.bgOpen ? bgPool : [])]);
 }
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
+  if (t.dataset.bgpick != null) { lv.bgOpen = !lv.bgOpen; renderLibView(); return; }
+  if (t.dataset.bg != null) { store.set(BGK, t.dataset.bg); homeKey = ''; renderHome(); renderLibView(); return; }
   if (t.dataset.go) { setView(t.dataset.go); $('libBox').open = true; $('libBox').scrollIntoView({behavior: smooth, block: 'center'}); return; }
   if (t.dataset.fav != null) {
     const b = library[+t.dataset.fav];
