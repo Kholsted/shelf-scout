@@ -620,3 +620,22 @@ body.noir .logo{color:var(--acc)}
 .colwheel{margin-top:4px}
 .colpanel .lhint{margin:10px 0 0}
 .swatches .swatch{min-height:0;min-width:0;height:28px;max-height:28px;box-sizing:border-box}
+/* home: one button, nothing else competing */
+.homelib{margin-top:14px}
+.homelib .link,.au .link{background:none;border:0;padding:0;min-height:0;color:var(--acc);font:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+/* the Claude model toggle on the photo screen */
+.shmodel{display:flex;align-items:center;gap:4px;margin:0 auto 10px;width:max-content;padding:4px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid var(--line)}
+.shmodel span{font-size:.8rem;font-weight:700;color:var(--soft);padding:0 8px 0 10px}
+.shmodel button{min-height:32px;padding:0 14px;border-radius:999px;background:none;color:var(--ink);font-size:.85rem}
+.shmodel button[aria-pressed="true"]{background:var(--acc);color:var(--onacc)}
+/* My library borrows the Goodreads box and the Claude settings */
+#clSlot:empty,#grSlot:empty{display:none}
+#clSlot{margin:0 0 16px;text-align:left}
+#clSlot #clSet{background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:14px;padding:4px 14px 10px;margin:0}
+#clSlot #clSet>summary{display:none}
+#grSlot .libbox{margin:0}
+.lmore{margin-top:10px}
+.lmore>summary{min-height:36px;font-size:.9rem}
+.lmore .chiprow{margin-top:8px}
+#grSlot #lib .stats,#grSlot #lib .chips,#grSlot #lib .chiprow{display:none}
+.lmore .lmc,.lmore[open] .lmo{display:none}.lmore[open] .lmc{display:inline}

@@ -327,6 +327,7 @@ function showLib(){
   try { renderHome(); } catch {}
   $('libLine').textContent = library?.length ? `${library.length} books from Goodreads` : 'No Goodreads library yet';
   $('libDo').textContent = library?.length ? 'Update' : 'Add';
+  $('homeLib').hidden = !!library?.length;
   document.querySelector('.libin').hidden = !!library?.length && !addingLib;
   if (!library?.length) { $('lib').innerHTML = ''; return; }
   const read = library.filter(b => b.s==='read'), rated = read.filter(b => b.r), want = library.filter(b => b.s==='to-read');
@@ -2549,6 +2550,7 @@ function setView(v){
   if (v === 'read') window.ShelfReader?.show();
 }
 document.querySelector('.views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+$('homeLib').addEventListener('click', e => { if (e.target.closest('[data-golib]')) setView('lib'); });
 function colPanel(){
   const c = store.get(COLK) || {}, cs = getComputedStyle(document.getElementById('libview'));
   const now = k => c[k] || (k === 'acc' ? cs.getPropertyValue('--brand') : cs.getPropertyValue('--ink')).trim();
@@ -2557,9 +2559,16 @@ function colPanel(){
     <div class="colinfo"><div class="colhead"><b>${label}</b>${c[k] ? `<button class="colreset" data-colreset="${k}">Reset</button>` : ''}</div><small>${hint}</small><div class="swatches">${sw[k].map(v => `<button class="swatch${now(k).toLowerCase() === v ? ' on' : ''}" style="background:${v}" data-swatch="${k}:${v}" aria-label="${label} ${v}"></button>`).join('')}</div></div></div>`;
   return `<div class="colpanel">${row('ink', 'Text colour', 'Titles and writing')}${row('acc', 'Highlight colour', 'Buttons, links and matches')}<p class="lhint">Tap the circle for the colour wheel. Saved on this phone.</p></div>`;
 }
+// the Goodreads box and the Claude settings live in a hidden holder, and My library borrows them while it shows
+function parkLib(){ const h = $('hold'); [$('libBox'), $('clSet')].forEach(n => n && n.parentNode !== h && h.appendChild(n)); }
+function placeLib(empty){
+  const gr = document.getElementById('grSlot'); if (gr) { gr.appendChild($('libBox')); if (empty) $('libBox').open = true; }
+  const cs = document.getElementById('clSlot'); if (cs && lv.clOpen && CL?.web) { cs.appendChild($('clSet')); $('clSet').open = true; }
+}
 function renderLibView(){
   const el = $('libview'); if (el.hidden) return;
-  if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h1>My library</h1><p class="hint">Add your Goodreads export on the Scan page first, and your reading will show up here.</p><button data-go="scan">Add my Goodreads export</button></div>`; return; }
+  parkLib();
+  if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h1>My library</h1><p class="hint">Add your Goodreads export, and your reading shows up here.</p><div id="grSlot"></div>${CL?.web ? `<div class="bgbtns"><button class="bgbtn" data-clpick aria-expanded="${!!lv.clOpen}">${lv.clOpen ? 'Done' : 'Read with Claude'}</button></div><div id="clSlot"></div>` : ''}</div>`; placeLib(true); return; }
   const read = library.filter(b => b.s === 'read'), rated = read.filter(b => b.r), favs = library.filter(isFav);
   const avg = rated.length ? (rated.reduce((s,b) => s+b.r, 0)/rated.length).toFixed(1) : '–';
   const dist = [5,4,3,2,1].map(n => [n, rated.filter(b => b.r === n).length]), dmax = Math.max(1, ...dist.map(d => d[1]));
@@ -2598,9 +2607,9 @@ function renderLibView(){
   <div class="lhero">
     ${bgSrc ? `<div class="pbg" style="background-image:url('${esc(bgSrc)}')" aria-hidden="true"></div>` : ''}
     ${fanned.length ? `<div class="lfan" aria-hidden="true">${fanned.map((b, k) => `<span style="--k:${k - (fanned.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('')}</div>` : ''}
-    <h1>My library</h1><p class="au">${library.length} books from Goodreads</p>
-    <div class="bgbtns"><button class="bgbtn" data-bgpick aria-expanded="${!!lv.bgOpen}">${lv.bgOpen ? 'Done' : 'Change background'}</button><button class="bgbtn" data-colpick aria-expanded="${!!lv.colOpen}">${lv.colOpen ? 'Done' : 'Change colours'}</button></div>
-    ${picker}${lv.colOpen ? colPanel() : ''}
+    <h1>My library</h1><p class="au">${library.length} books from Goodreads · <button class="link" data-grgo>Update</button></p>
+    <div class="bgbtns"><button class="bgbtn" data-bgpick aria-expanded="${!!lv.bgOpen}">${lv.bgOpen ? 'Done' : 'Change background'}</button><button class="bgbtn" data-colpick aria-expanded="${!!lv.colOpen}">${lv.colOpen ? 'Done' : 'Change colours'}</button>${CL?.web ? `<button class="bgbtn" data-clpick aria-expanded="${!!lv.clOpen}">${lv.clOpen ? 'Done' : 'Read with Claude'}</button>` : ''}</div>
+    ${picker}${lv.colOpen ? colPanel() : ''}<div id="clSlot"></div>
     <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
@@ -2609,17 +2618,19 @@ function renderLibView(){
     ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
     <div class="lfavs">${favs.map(b => `<div class="lfav">${libCoverImg(b, 'lfcov')}${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${Array.from({length: MAXFAV - favs.length}, () => `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Empty</b></div>`).join('')}</div>
   </section>
-  <section><h2>Genres</h2>
-    ${genres.length ? `<div class="chiprow">${genres.map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
+  <section><h2>Genres${genres.length ? ` <span class="favcount">Top ${Math.min(5, genres.length)} of ${genres.length}</span>` : ''}</h2>
+    ${genres.length ? `<div class="chiprow">${genres.slice(0, 5).map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
+    ${genres.length > 5 ? `<details class="lmore"><summary><span class="lmo">Show all ${genres.length} genres</span><span class="lmc">Show top 5 only</span></summary><div class="chiprow">${genres.slice(5).map(([g, n]) => chip('genre', g, g[0].toUpperCase() + g.slice(1), n)).join('')}</div></details>` : ''}
     ${missing ? `<p class="lhint">${lv.finding || `Based on ${known.length} of your ${read.length} read books. <a href="#" data-find>Find genres for the rest</a>`}</p>` : ''}
   </section>
   <details class="lsec" id="lvauth"${store.get('sf-authopen') ? ' open' : ''}><summary><h2>Authors <span class="favcount">${authors.length}</span><i class="lchev" aria-hidden="true"></i></h2>
     <span class="lpeek">${esc(authors.slice(0, 3).map(([x]) => x).join(', '))}${authors.length > 3 ? '\u2026' : ''}</span></summary>
     ${authors.map(([a, o]) => `<button class="arow" data-f="author" data-v="${esc(a)}"><b>${esc(a)}${o.fav ? ' <span class="favdot">\u2665</span>' : ''}</b><span>${o.n} read${o.k ? ` \u00b7 ${(o.r/o.k).toFixed(1)}\u2605` : ''}</span></button>`).join('')}
   </details>
-  <section><h2>Shelves</h2>
+  <section><h2>Goodreads shelves</h2>
     <div class="chiprow">${shelfList.map(([x, n]) => chip('shelf', x, shelfName(x), n)).join('')}</div>
   </section>
+  <section id="lvgr"><h2>Goodreads</h2><div id="grSlot"></div></section>
   <section id="lvbooks"><h2>Books <span class="favcount">${list.length}</span></h2>
     <div class="lvtools"><input type="text" id="lvq" placeholder="Search your books" value="${esc(lv.q)}" aria-label="Search your books">
       <select id="lvsort" aria-label="Sort"><option value="rating"${lv.sort==='rating'?' selected':''}>Favourites &amp; rating</option><option value="title"${lv.sort==='title'?' selected':''}>Title</option><option value="author"${lv.sort==='author'?' selected':''}>Author</option></select></div>
@@ -2627,6 +2638,7 @@ function renderLibView(){
     <div id="lvlist">${shown.map(lrow).join('')}</div>
     ${list.length > shown.length ? `<button class="ghost" data-more>Show all ${list.length}</button>` : ''}
   </section>`;
+  placeLib(false);
   fillLibCovers([...favs, ...fanned, ...shown, ...(lv.bgOpen ? bgPool : [])]);
 }
 $('libview').addEventListener('input', e => {
@@ -2637,12 +2649,14 @@ $('libview').addEventListener('input', e => {
 $('libview').addEventListener('change', e => { if (e.target.dataset?.col) renderLibView(); });
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
+  if (t.dataset.clpick != null) { lv.clOpen = !lv.clOpen; renderLibView(); return; }
+  if (t.dataset.grgo != null) { $('libBox').open = true; if (!addingLib) { addingLib = true; showLib(); } document.getElementById('lvgr')?.scrollIntoView({behavior: smooth, block: 'start'}); return; }
   if (t.dataset.colpick != null) { lv.colOpen = !lv.colOpen; renderLibView(); return; }
   if (t.dataset.colreset != null) { const c = store.get(COLK) || {}; delete c[t.dataset.colreset]; store.set(COLK, c); applyColors(); renderLibView(); return; }
   if (t.dataset.swatch) { const [k, v] = t.dataset.swatch.split(':'); store.set(COLK, {...(store.get(COLK) || {}), [k]: v}); applyColors(); renderLibView(); return; }
   if (t.dataset.bgpick != null) { lv.bgOpen = !lv.bgOpen; renderLibView(); return; }
   if (t.dataset.bg != null) { store.set(BGK, t.dataset.bg); homeKey = ''; renderHome(); renderLibView(); return; }
-  if (t.dataset.go) { setView(t.dataset.go); $('libBox').open = true; $('libBox').scrollIntoView({behavior: smooth, block: 'center'}); return; }
+  if (t.dataset.go) { setView(t.dataset.go); return; }
   if (t.dataset.fav != null) {
     const b = library[+t.dataset.fav];
     if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; renderLibView(); $('lvfav').scrollIntoView({behavior: smooth, block: 'center'}); return; }
@@ -3372,17 +3386,17 @@ try {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
 // ---------- Read with Claude, with your own API key (this site only) ----------
 if (CL?.web) {
-  const box = $('clSet'), badge = $('clBadge'), msg = $('clMsg');
+  const box = $('clSet'), msg = $('clMsg');
   const show = () => {
     const on = CL.on(), m = CL.model();
-    badge.hidden = !on; badge.textContent = `Claude reads your shelves · ${m === 'sonnet' ? 'Sonnet' : 'Haiku'}`;
+    $('shModel').hidden = !on; $('shModel').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', b.dataset.model === m));
     $('clRemove').hidden = !on; $('clKey').value = ''; $('clKey').placeholder = on ? 'Key saved (…' + CL.key().slice(-4) + ')' : 'sk-ant-…';
     document.querySelectorAll('input[name=clModel]').forEach(r => r.checked = r.value === m);
     const foot = document.querySelector('footer');
     if (foot) { foot.dataset.free ??= foot.innerHTML; foot.innerHTML = on ? 'Spines read and books ranked by Claude with your API key. Covers and book details from <a href="https://openlibrary.org" target="_blank" rel="noopener">Open Library</a> and Google Books.' : foot.dataset.free; }
   };
-  box.hidden = false; show();
-  badge.onclick = () => { box.open = true; box.scrollIntoView({behavior: smooth, block: 'center'}); };
+  box.hidden = false; box.open = true; show();
+  $('shModel').onclick = e => { const b = e.target.closest('button[data-model]'); if (b) { CL.setModel(b.dataset.model); show(); } };
   $('clSave').onclick = async () => {
     const k = $('clKey').value.trim();
     if (!/^sk-ant-/.test(k)) { msg.innerHTML = '<span class="err">That doesn\u2019t look like a Claude API key. It starts with sk-ant-.</span>'; return; }

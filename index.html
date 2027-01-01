@@ -5,13 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Help</title>
 <meta name="apple-mobile-web-app-title" content="Shelf Help">
-<meta name="app-version" content="78">
+<meta name="app-version" content="79">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=78">
+<link rel="stylesheet" href="style.css?v=79">
 </head>
 <body class="noir">
 <div id="update" class="update" hidden><span>A new version of Shelf Help is ready.</span><button id="updateBtn">Update now</button></div>
@@ -23,21 +23,6 @@
     <h1 class="logo"><span>Shelf</span> <span>Help</span></h1>
     <p class="tagline">Scan a bookstore shelf to find books you'll like.</p>
     <button id="liveOpen" class="big">Scan a shelf</button>
-    <button class="clbadge" id="clBadge" hidden></button>
-    <details class="other clset" id="clSet" hidden>
-      <summary>Read with Claude</summary>
-      <div class="way">
-        <p class="hint">Claude reads the spines and ranks the books instead of the built-in reader: usually more books found, and still real covers. It uses your own Anthropic API key, billed to your Anthropic account (about 2¢ per bookstore visit with Haiku). The key is saved only in this browser on this phone.</p>
-        <label for="clKey" class="clab">Your Claude API key</label>
-        <div class="clrow"><input id="clKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"><button id="clSave">Save</button></div>
-        <fieldset class="clmodel"><legend>Model</legend>
-          <label><input type="radio" name="clModel" value="haiku"> <b>Haiku</b> <span>fastest, about 2¢ a visit</span></label>
-          <label><input type="radio" name="clModel" value="sonnet"> <b>Sonnet</b> <span>reads worn spines better, about 40¢ a visit</span></label>
-        </fieldset>
-        <p id="clMsg" class="note" aria-live="polite"></p>
-        <p class="note">No key? Make one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spending limit there. <button class="link" id="clRemove" hidden>Remove my key</button></p>
-      </div>
-    </details>
     <details class="other" id="other">
       <summary>Other ways to add books</summary>
       <div class="way">
@@ -78,26 +63,7 @@
       <p class="note">Your photos stay on your phone.</p>
       <p class="note"><a  href="https://claude.ai/artifact/JQQWh1dthi6F3H9rA6UUg5" target="_blank" rel="noopener">Have a Claude account? The Claude version reads worn and stylised spines better</a></p>
     </details>
-    <details class="libbox" id="libBox">
-      <summary><span id="libLine"></span><b id="libDo"></b></summary>
-      <div class="libin">
-        <p class="hint">Add your Goodreads export (.csv). It has your star ratings, which make the matches much better.</p>
-        <label class="drop" id="csvDrop"><input type="file" id="csv" class="vh" accept=".csv,text/csv,image/*" multiple><b>Add Goodreads export</b><span>.csv file, or screenshots of your Read shelf</span></label>
-        <details class="help">
-        <summary>How do I get my export?</summary>
-        <ol>
-          <li>In Safari (the Goodreads app can't export), open <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener"><b>goodreads.com/review/import</b></a> and sign in.</li>
-          <li>Tap <b>Export Library</b> near the top.</li>
-          <li>Wait a minute, then refresh. A link appears under the button, like <b>“Your export from…”</b>.</li>
-          <li><b>Press and hold</b> that link and tap <b>Download Linked File</b>. It saves to <b>Files → Downloads</b>.</li>
-          <li>Come back here, tap the box above, then <b>Choose File → Downloads → goodreads_export.csv</b>.</li>
-        </ol>
-        <p class="note">Page looks cut down or no Export button? Tap <b>aA</b> in Safari's address bar → <b>Request Desktop Website</b>. Screenshots of your Read shelf also work, but can't carry your star ratings.</p>
-      </details>
-      </div>
-      <div id="lib"></div>
-    </details>
-    <div id="libStatus" class="note" aria-live="polite"></div>
+    <p class="note homelib" id="homeLib" hidden>Add your Goodreads books for better matches: <button class="link" data-golib>open My library</button></p>
   </section>
 
   <section id="status" hidden>
@@ -123,6 +89,42 @@
 </div>
 <section id="libview" hidden></section>
 <section id="readview" hidden></section>
+<div id="hold" hidden>
+    <details class="other clset" id="clSet" hidden>
+      <summary>Read with Claude</summary>
+      <div class="way">
+        <p class="hint">Claude reads the spines and ranks the books instead of the built-in reader: usually more books found, and still real covers. It uses your own Anthropic API key, billed to your Anthropic account (about 2¢ per bookstore visit with Haiku). The key is saved only in this browser on this phone.</p>
+        <label for="clKey" class="clab">Your Claude API key</label>
+        <div class="clrow"><input id="clKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"><button id="clSave">Save</button></div>
+        <fieldset class="clmodel"><legend>Model</legend>
+          <label><input type="radio" name="clModel" value="haiku"> <b>Haiku</b> <span>fastest, about 2¢ a visit</span></label>
+          <label><input type="radio" name="clModel" value="sonnet"> <b>Sonnet</b> <span>reads worn spines better, about 40¢ a visit</span></label>
+        </fieldset>
+        <p id="clMsg" class="note" aria-live="polite"></p>
+        <p class="note">No key? Make one at <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noopener">platform.claude.com</a>, and set a monthly spending limit there. <button class="link" id="clRemove" hidden>Remove my key</button></p>
+      </div>
+    </details>
+    <details class="libbox" id="libBox">
+      <summary><span id="libLine"></span><b id="libDo"></b></summary>
+      <div class="libin">
+        <p class="hint">Add your Goodreads export (.csv). It has your star ratings, which make the matches much better.</p>
+        <label class="drop" id="csvDrop"><input type="file" id="csv" class="vh" accept=".csv,text/csv,image/*" multiple><b>Add Goodreads export</b><span>.csv file, or screenshots of your Read shelf</span></label>
+        <details class="help">
+        <summary>How do I get my export?</summary>
+        <ol>
+          <li>In Safari (the Goodreads app can't export), open <a href="https://www.goodreads.com/review/import" target="_blank" rel="noopener"><b>goodreads.com/review/import</b></a> and sign in.</li>
+          <li>Tap <b>Export Library</b> near the top.</li>
+          <li>Wait a minute, then refresh. A link appears under the button, like <b>“Your export from…”</b>.</li>
+          <li><b>Press and hold</b> that link and tap <b>Download Linked File</b>. It saves to <b>Files → Downloads</b>.</li>
+          <li>Come back here, tap the box above, then <b>Choose File → Downloads → goodreads_export.csv</b>.</li>
+        </ol>
+        <p class="note">Page looks cut down or no Export button? Tap <b>aA</b> in Safari's address bar → <b>Request Desktop Website</b>. Screenshots of your Read shelf also work, but can't carry your star ratings.</p>
+      </details>
+      </div>
+      <div id="lib"></div>
+      <div id="libStatus" class="note" aria-live="polite"></div>
+    </details>
+</div>
 </main>
 
 <nav class="views" aria-label="Sections">
@@ -154,6 +156,7 @@
 </dialog>
 <dialog id="shoot" aria-label="Photos of the shelf">
   <div class="bchead"><b id="shTitle">Take photos</b><button id="shClose" class="ghost">Close</button></div>
+  <div class="shmodel" id="shModel" role="group" aria-label="Claude model" hidden><span>Claude</span><button data-model="haiku" aria-pressed="true">Haiku</button><button data-model="sonnet" aria-pressed="false">Sonnet</button></div>
   <div id="shCam">
     <div class="lvview shview"><video id="shv" playsinline muted autoplay></video><i class="shflash" id="shFlash"></i></div>
     <p id="shMsg" class="shmsg" aria-live="polite">Starting the camera…</p>
@@ -211,7 +214,7 @@
 <script src="paddle.js?v=63"></script>
 <script src="segment.js?v=68"></script>
 <script src="ai.js?v=73"></script>
-<script src="app.js?v=78"></script>
+<script src="app.js?v=79"></script>
 <script src="reader.js?v=68"></script>
 </body>
 </html>
