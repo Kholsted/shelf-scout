@@ -357,8 +357,8 @@ function findInLib(title, author){
 let subjCache = store.get('sf-subj') || {};
 let taste = null, tasteP = null;
 // favourites: a Goodreads shelf with "fav" in its name, or hearted here (b.f: true/false overrides the shelf)
-// at most 5: the ones hearted here first, then the best rated from the shelf
-const MAXFAV = 5;
+// at most 8: the ones hearted here first, then the best rated from the shelf
+const MAXFAV = 8;
 let favVer = 0, favMemo = {};
 function favSet(){
   if (favMemo.v === favVer && favMemo.lib === library) return favMemo.set;
