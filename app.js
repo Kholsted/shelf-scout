@@ -2325,9 +2325,10 @@ function tintProfile(r){
   applyTint(pr, null); if (!src) return;
   coverTint(src, t => { if ($('prof').open) applyTint(pr, t); });
 }
+// the app keeps its own primary colour everywhere (set in style.css); only the profile's blurred backdrop comes from the cover
 function applyTint(el, t){
-  if (!t) { ['--pacc','--ponacc','--pbase'].forEach(k => el.style.removeProperty(k)); return; }
-  el.style.setProperty('--pacc', t.acc); el.style.setProperty('--ponacc', t.on); el.style.setProperty('--pbase', t.base);
+  el.style.removeProperty('--pacc'); el.style.removeProperty('--ponacc');
+  if (t?.base && el.id === 'prof') el.style.setProperty('--pbase', t.base); else el.style.removeProperty('--pbase');
 }
 function coverTint(src, done){
   if (tintCache.has(src)) return done(tintCache.get(src));
@@ -2412,7 +2413,7 @@ function openMiss(mi){
       g.globalCompositeOperation = 'source-over'; g.fillStyle = 'rgba(0,0,0,.45)';
       g.fillRect(cx - 4*nw, cy - 4*nh, 8*nw, 4*nh - (cy - by)); g.fillRect(cx - 4*nw, by + bh, 8*nw, 4*nh);
       g.fillRect(cx - 4*nw, by, 4*nw - (cx - bx), bh); g.fillRect(bx + bw, by, 4*nw, bh);
-      g.lineWidth = 3/sc; g.strokeStyle = getComputedStyle(document.body).getPropertyValue('--acc').trim() || '#bbc191';
+      g.lineWidth = 3/sc; g.strokeStyle = getComputedStyle(document.body).getPropertyValue('--acc').trim() || '#f5b942';
       g.strokeRect(bx, by, bw, bh); g.restore();
     };
     img.onload = draw; img.src = m.thumb;
