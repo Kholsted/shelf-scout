@@ -190,10 +190,10 @@ For EVERY spotted book score four parts for this person, judged from their ratin
 - "a" author, 0 to 25, from their ratings of this author's other books: 25 if the author wrote one of their favourites, about 18 for a 4★ average, 8 for 3★, 0 for 2★ or lower. null if they have read nothing by this author.
 - "f" favourites, 0 to 15: how close it is to their all-time favourites. null if they have no favourites.
 - "r" other readers, 0 to 10: how well readers rate it (0 at 3.5★ or lower, 10 at 4.5★ or higher). null if you don't know.
-Give "why": a reason of at most 22 words that names one or two books or authors from their history where possible; "year" first published; "pages" (typical, or null); and ${GENRES}.
-Reply with only JSON: {"picks":[{"id":0,"g":31,"a":null,"f":11,"r":7,"why":"","year":1969,"pages":300,"genres":[]}]}`, {signal});
+Give "isbn": the ISBN-13 of a common English edition if you know it, else null. Give "why": a reason of at most 22 words that names one or two books or authors from their history where possible; "year" first published; "pages" (typical, or null); and ${GENRES}.
+Reply with only JSON: {"picks":[{"id":0,"g":31,"a":null,"f":11,"r":7,"isbn":"9780441013593","why":"","year":1969,"pages":300,"genres":[]}]}`, {signal});
     const part = (v, max) => v == null || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(max, +v));
-    return (Array.isArray(r?.picks) ? r.picks : []).map(p => ({id: +p.id, parts: {g: part(p.g, 40), a: part(p.a, 25), f: part(p.f, 15), r: part(p.r, 10)},
+    return (Array.isArray(r?.picks) ? r.picks : []).map(p => ({id: +p.id, isbn: String(p.isbn || '').replace(/[^0-9Xx]/g, ''), parts: {g: part(p.g, 40), a: part(p.a, 25), f: part(p.f, 15), r: part(p.r, 10)},
       score: p.score != null ? Math.max(1, Math.min(99, Math.round(+p.score || 0))) : null, why: String(p.why || '').replace(/\.$/, ''),
       year: num(p.year), pages: num(p.pages), subjects: list(p.genres).map(s => s.toLowerCase())}));
   }

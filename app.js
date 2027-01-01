@@ -1587,23 +1587,45 @@ $('scan').onclick = async () => {
 let aiTook = 0;
 // the GitHub site with a key: Claude names each book; Google Books (then Open Library) gives its real record,
 // so it gets a cover, ratings and a full profile like any other book. Six lookups at a time; a book with no match keeps Claude's details.
-async function realRecords(cands, signal){
+// every book found is remembered on this phone, so a book seen once is never looked up again
+let recCache = store.get('sf-recs') || {}, recSaveT = 0;
+function saveRecs(){ clearTimeout(recSaveT); recSaveT = setTimeout(() => { const k = Object.keys(recCache); if (k.length > 1500) k.slice(0, k.length - 1200).forEach(x => delete recCache[x]); store.set('sf-recs', recCache); }, 800); }
+// an ISBN Claude gave, checked: 13 digits (978/979) with a valid check digit, or an ISBN-10 turned into one
+function isbnOk(x){
+  x = String(x || '').replace(/[^0-9Xx]/g, '').toUpperCase();
+  if (x.length === 10) { let s = 0; for (let i = 0; i < 10; i++) s += (10 - i)*(x[i] === 'X' ? 10 : +x[i]); if (s % 11 || /X./.test(x)) return ''; x = '978' + x.slice(0, 9); x += (10 - [...x].reduce((t, d, i) => t + (+d)*(i % 2 ? 3 : 1), 0) % 10) % 10; }
+  if (!/^97[89]\d{10}$/.test(x)) return '';
+  return [...x.slice(0, 12)].reduce((t, d, i) => t + (+d)*(i % 2 ? 3 : 1), 0) % 10 === (10 - +x[12]) % 10 ? x : '';
+}
+async function realRecords(cands, signal, byIsbn){
   const same = (d, c) => { const a = norm(cleanTitle(d.title)), b = norm(cleanTitle(c.title)); return a === b || a.startsWith(b) || b.startsWith(a); };
   let next = 0;
   await Promise.all(Array.from({length: 6}, async () => {
     while (next < cands.length && !signal.aborted) {
       const c = cands[next++];
       try {
-        const q = cleanTitle(c.title);
-        let d = (await gbSearch(`intitle:${q}${c.author ? ` inauthor:${c.author.split(/\s+/).pop()}` : ''}`, 5).catch(() => [])).find(d => same(d, c));
+        const rk = bookKey(c.title, c.author), hit = recCache[rk];
+        if (hit) { Object.assign(c, {...hit, pages: c.pages || hit.pages, year: c.year || hit.year, subjects: hit.subjects?.length ? hit.subjects : c.subjects}); continue; }
+        const q = cleanTitle(c.title), isbn = isbnOk(c.isbn);
+        // the exact edition first when Claude knew its ISBN: one quick lookup, no searching
+        const byI = isbn ? await gbSearch(`isbn:${isbn}`, 1).catch(() => null) : null;
+        let d = byI?.find(d => same(d, c)) || null;
+        if (!d && byIsbn) {   // Google Books doesn't know it: Open Library serves the cover straight from the ISBN
+          // (skipped when Google Books says the ISBN belongs to a different book, so a wrong ISBN never shows a wrong cover)
+          if (isbn && !c.cover && !byI?.length) c.cover = `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false`;
+          continue;
+        }
+        if (!d) d = (await gbSearch(`intitle:${q}${c.author ? ` inauthor:${c.author.split(/\s+/).pop()}` : ''}`, 5).catch(() => [])).find(d => same(d, c));
         if (!d) {   // Open Library files translated books under the original title: match the English edition's title instead
           const ds = await olSearch(`title=${enc(q)}${c.author ? `&author=${enc(c.author)}` : ''}`, 5).catch(() => []);
           d = ds.find(d => same(d, c));
           if (!d && ds.length) { const eng = await englishTitles(`${q} ${c.author || ''}`.trim()).catch(() => ({})); d = ds.find(d => eng[d.key] && same({title: eng[d.key]}, c)); }
         }
         if (!d) continue;
-        Object.assign(c, {key: d.key, akey: d.akey || c.akey || '', cover: d.cover || c.cover || null, avg: d.avg ?? c.avg, rc: d.rc || c.rc || 0, ed: d.ed || c.ed || 0,
+        const cover = d.cover || c.cover || (isbn ? `https://covers.openlibrary.org/b/isbn/${isbn}-M.jpg?default=false` : null);
+        Object.assign(c, {key: d.key, akey: d.akey || c.akey || '', cover, avg: d.avg ?? c.avg, rc: d.rc || c.rc || 0, ed: d.ed || c.ed || 0,
           pages: c.pages || d.pages, year: c.year || d.year, subjects: d.subjects?.length ? d.subjects : c.subjects});
+        recCache[rk] = {key: c.key, akey: c.akey, cover: c.cover, avg: c.avg, rc: c.rc, ed: c.ed, pages: c.pages, year: c.year, subjects: (c.subjects || []).slice(0, 12)}; saveRecs();
       } catch {}
     }
   }));
@@ -1714,6 +1736,7 @@ async function aiScan(fr, st, setP, signal){
     try {
       for (const p of await CL.rank(cands.slice(0, 250), library, isFav, signal)){
         const c = cands[p.id]; if (!c) continue;
+        if (p.isbn) c.isbn = p.isbn;
         const P = {...p.parts}; if (c.lib?.s === 'to-read') P.w = 10;
         const has = Object.values(P).some(v => v != null);
         Object.assign(c, {parts: has ? P : null, score: has ? combineParts(P) : p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
@@ -1722,9 +1745,11 @@ async function aiScan(fr, st, setP, signal){
       }
       tm.rank = tm.rank*.6 + (Date.now() - tr)/1000*.4;
     } catch (e) { if (e?.code === 'cancelled') throw e; }
+    // books the title search missed get a second try by the ISBN Claude just gave
+    const real2 = real && real.then(() => realRecords(cands.filter(c => (!c.key || /^ai:/.test(c.key)) && isbnOk(c.isbn)), signal, true));
     // covers get up to 4 seconds; any that take longer appear on their own when they arrive
-    if (real) { st.textContent = 'Finding the covers…'; await Promise.race([real, new Promise(r => setTimeout(r, 4000))]);
-      real.then(() => { if (!signal.aborted && cands.every(c => results.includes(c))) { store.set('sf-results', results); carKey = picksKey = ''; render(); } }); }
+    if (real) { st.textContent = 'Finding the covers…'; await Promise.race([real2, new Promise(r => setTimeout(r, 4000))]);
+      real2.then(() => { if (!signal.aborted && cands.every(c => results.includes(c))) { store.set('sf-results', results); carKey = picksKey = ''; render(); } }); }
     for (const c of cands){
       if (c.score == null) { if (!c.why) c.why = []; scoreBook(c); }
       if (c.lib?.s === 'to-read') { c.score = Math.max(c.score, 60); if (!c.why.some(w => /want-to-read/.test(w))) c.why.unshift('On your want-to-read list'); }
