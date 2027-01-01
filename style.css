@@ -643,5 +643,27 @@ body.noir .logo{color:var(--acc)}
 .ljump{position:sticky;top:0;z-index:5;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -24px 8px;padding:10px 24px;background:color-mix(in srgb,var(--bg) 86%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
 .ljump::-webkit-scrollbar{display:none}
 .ljump button{flex:0 0 auto;min-height:34px;padding:0 14px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--ink);font-size:.85rem;border:1px solid var(--line)}
-.ljump button:first-child{background:var(--acc);color:var(--onacc);border-color:transparent}
+.ljump button[aria-selected="true"]{background:var(--acc);color:var(--onacc);border-color:transparent}
+.ljump button small{opacity:.7;font-weight:700;margin-left:2px}
+#libview .ltab{border-top:0;padding-top:6px;margin-top:0}
+#libview .ltab>summary{display:none}
+#libview #lvauth.ltab .arow:first-of-type{margin-top:4px}
 #libview section,#libview .lsec{scroll-margin-top:64px}
+/* the match % broken into its five parts, on each book's profile */
+.pbd{margin:4px 0 16px;padding:12px 14px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.04)}
+.pbdrow{display:grid;grid-template-columns:7.5em 1fr 3.2em;align-items:center;gap:10px;padding:5px 0;font-size:.9rem}
+.pbdrow span{color:var(--soft)}
+.pbdrow i{height:8px;border-radius:99px;background:rgba(255,255,255,.1);overflow:hidden}
+.pbdrow em{display:block;height:100%;border-radius:99px;background:var(--acc)}
+.pbdrow b{text-align:right;font-variant-numeric:tabular-nums}
+.pbdrow.off{opacity:.55}
+.pbdnote{margin:8px 0 0;font-size:.78rem;color:var(--soft)}
+.btbtn{margin:14px auto 4px}
+.btcard{margin:16px 0 8px;padding:14px;border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.04)}
+.btcard h3{margin:0 0 4px;font-size:1rem}
+.btcard .lhint{margin:0 0 8px}
+.btpair{font-size:.88rem;margin:10px 0 6px}
+.btcard .link{background:none;border:0;padding:0;min-height:0;color:var(--acc);text-decoration:underline;font:inherit;font-size:.85rem}
+/* tabs: the heading sits right under the tab bar, no divider; the tab bar slides under the bottom menu */
+.ljump{z-index:3}
+#libview section.ltab>h2{border-top:0;padding-top:0;margin-top:14px}

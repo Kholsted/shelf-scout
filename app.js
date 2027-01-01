@@ -398,46 +398,97 @@ function learnTaste(onProg){
       onProg?.(pick.length, pick.length);
     } else await Promise.all(pick.map(b => olq(async () => { await subjFor(b); onProg?.(++done, pick.length); })));
     store.set('sf-subj', subjCache);
-    const A = {}, S = {}, Sx = {}, Fx = {}; let n = 0;
-    for (const b of lib){
-      const w = weight(b); if (!w) continue;
-      const l = last(b.a);
-      if (l && (b.s === 'read' || isFav(b))) { A[l] = A[l] || {w:0, n:0, name:b.a, books:[], favs:[]}; A[l].w += w; A[l].n++; A[l].books.push(b); if (isFav(b)) A[l].favs.push(b.t); }
-      const subs = subjCache[bookKey(b.t,b.a)];
-      if (subs?.length) { n++; for (const s of subs){ S[s] = (S[s]||0)+w; if (w>0 && (b.s === 'read' || isFav(b))) (Sx[s] = Sx[s]||[]).push(b.t); if (isFav(b)) (Fx[s] = Fx[s]||[]).push(b.t); } }
-    }
-    for (const s in S) S[s] /= Math.max(1, n);
-    taste = {A, S, Sx, Fx};
+    taste = computeTaste(lib);
     tasteP = null;
     return taste;
   })();
   return tasteP;
 }
+// ---------- the match % ----------
+// five parts that add up to 100: genre fit 40, author 25, like your favourites 15, other readers 10, want-to-read 10.
+// A part that can't be judged (an author you've never read, no rating data) is left out and the rest are scaled up to 100;
+// when little can be judged at all, the score is pulled toward 50 rather than guessing.
+const PARTS = [['g', 'Genres', 40], ['a', 'Author', 25], ['f', 'Favourites', 15], ['r', 'Other readers', 10], ['w', 'Want to read', 10]];
+function computeTaste(lib, skip){
+  const A = {}, S = {}, Sx = {}, Fx = {}, favs = [];
+  for (const b of lib){
+    if (b === skip) continue;
+    const w = weight(b); if (!w) continue;
+    const l = last(b.a), subs = subjCache[bookKey(b.t, b.a)] || [];
+    if (l) { const o = A[l] = A[l] || {w:0, n:0, sum:0, k:0, read:0, fav:0, name:b.a, books:[], favs:[]}; o.w += w; o.n++; o.books.push(b);
+      if (b.s === 'read') { o.read++; if (b.r) { o.sum += b.r; o.k++; } } if (isFav(b)) { o.fav++; o.favs.push(b.t); } }
+    if (isFav(b)) favs.push({t: b.t, a: l, g: new Set(subs)});
+    for (const g of subs){ S[g] = (S[g] || 0) + w; if (w > 0 && (b.s === 'read' || isFav(b))) (Sx[g] = Sx[g] || []).push(b.t); if (isFav(b)) (Fx[g] = Fx[g] || []).push(b.t); }
+  }
+  const vals = Object.values(S), maxS = Math.max(0, ...vals), minS = Math.min(0, ...vals);
+  return {A, S, Sx, Fx, favs, maxS, minS};
+}
+function matchParts(c, T){
+  const G = goodSubjects(c.subjects), P = {};
+  if (G.length && T.maxS > 0) {
+    const pref = G.map(g => (T.S[g] || 0) > 0 ? T.S[g]/T.maxS : (T.S[g] || 0) < 0 ? T.S[g]/Math.abs(T.minS || 1) : 0);
+    const pos = pref.filter(v => v > 0).sort((x, y) => y - x), neg = Math.min(0, ...pref);
+    const fit = Math.sqrt(Math.max(0, ((pos[0] || 0) + .6*(pos[1] || 0) + .3*(pos[2] || 0))/1.6)) + .6*neg;
+    if (pos.length || neg < 0) P.g = 40*Math.max(0, Math.min(1, fit));
+  }
+  const a = T.A[last(c.author)];
+  if (a && (a.fav || a.read)) {
+    const avg = a.k ? a.sum/a.k : null, pts = [[2, 0], [3, .32], [3.5, .52], [4, .72], [4.5, .88], [5, 1]];
+    let v = a.fav ? 1 : avg == null ? .56 : avg <= 2 ? 0 : 1;
+    if (!a.fav && avg != null && avg > 2 && avg < 5) for (let i = 1; i < pts.length; i++) if (avg <= pts[i][0]) { const [x0, y0] = pts[i-1], [x1, y1] = pts[i]; v = y0 + (y1 - y0)*(avg - x0)/(x1 - x0); break; }
+    P.a = 25*v;
+  }
+  if (T.favs.length && (G.length || a?.fav)) {
+    let best = 0, close = 0;
+    for (const f of T.favs){
+      const o = f.a && f.a === last(c.author) ? 1 : G.filter(g => f.g.has(g)).length/Math.max(1, Math.min(G.length, f.g.size, 4));
+      best = Math.max(best, o); if (o >= .5) close++;
+    }
+    P.f = 15*Math.min(1, best + .1*Math.max(0, close - 1));
+  }
+  if (c.avg && c.rc >= 5) P.r = 10*Math.max(0, Math.min(1, c.avg - 3.5));
+  if (c.lib?.s === 'to-read') P.w = 10;
+  return P;
+}
+function combineParts(P){
+  let got = 0, max = 0;
+  for (const [k, , m] of PARTS) if (P[k] != null) { got += Math.min(m, P[k]); max += m; }
+  if (!max) return 50;
+  const conf = Math.min(1, max/65);
+  return Math.max(1, Math.min(99, Math.round(got/max*100*conf + 50*(1 - conf))));
+}
 function scoreBook(c){
-  const why = []; let raw = 0; const T = taste || {A:{}, S:{}, Sx:{}};
+  const why = []; const T = taste || computeTaste([]);
   const a = T.A[last(c.author)];
   if (a) {
-    raw += 40*Math.tanh(a.w/2);
     const best = a.books.filter(b => b.r).sort((x,y) => y.r-x.r)[0];
     why.push(a.favs?.length ? `${a.name} wrote your favourite ${cleanTitle(a.favs[0])}`
            : a.w>0 ? `You've read ${a.n} book${a.n>1?'s':''} by ${a.name}${best ? `, including ${cleanTitle(best.t)} (${best.r}★)` : ''}`
                    : `You haven't enjoyed ${a.name}'s other books`);
   }
-  const hits = goodSubjects(c.subjects).map(s => [s, T.S[s]||0]).filter(h => h[1]).sort((x,y) => y[1]-x[1]);
-  const pos = hits.filter(h => h[1]>0).slice(0,8).reduce((s,h) => s+h[1], 0), neg = hits.filter(h => h[1]<0).reduce((s,h) => s+h[1], 0);
-  raw += 40*Math.tanh((pos+neg)*0.8);
-  const good = hits.filter(h => h[1]>0).slice(0,3);
+  const good = goodSubjects(c.subjects).map(s => [s, T.S[s] || 0]).filter(h => h[1] > 0).sort((x,y) => y[1]-x[1]).slice(0,3);
   if (good.length) {
     const fav = [...new Set(good.flatMap(h => T.Fx?.[h[0]]||[]))].filter(t => norm(t) !== norm(c.title)).slice(0,2).map(cleanTitle);
     const ex = [...new Set(good.flatMap(h => T.Sx[h[0]]||[]))].filter(t => norm(t) !== norm(c.title)).slice(0,2).map(cleanTitle);
     if (fav.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with your favourite${fav.length>1?'s':''} ${fav.join(' and ')}`);
     else if (ex.length) why.push(`Shares ${good.map(h => h[0]).join(', ')} with ${ex.join(' and ')}`);
   }
-  if (c.avg && c.rc >= 5) { raw += (c.avg-3.6)*12; if (c.avg>=4.1) why.push(`Readers rate it ${c.avg.toFixed(1)}★ on Open Library`); }
-  if (c.lib?.s==='to-read') { raw += 30; why.unshift('On your want-to-read list'); }
-  c.score = Math.max(1, Math.min(99, Math.round(30+raw)));
+  if (c.avg && c.rc >= 5 && c.avg >= 4.1) why.push(`Readers rate it ${c.avg.toFixed(1)}★`);
+  if (c.lib?.s==='to-read') why.unshift('On your want-to-read list');
+  c.parts = matchParts(c, T); c.score = combineParts(c.parts);
   c.why = why; c.hits = good.map(h => h[0]);
   return c;
+}
+// how well the match % predicts your own ratings: each rated book is scored as if you hadn't read it
+function backtest(){
+  const lib = library || [], rated = lib.filter(b => b.s === 'read' && b.r && (subjCache[bookKey(b.t, b.a)] || []).length);
+  if (rated.length < 10) return null;
+  const rows = rated.map(b => ({r: b.r, s: combineParts(matchParts({title: b.t, author: b.a, subjects: subjCache[bookKey(b.t, b.a)]}, computeTaste(lib, b)))}));
+  const by = {}; for (const x of rows) { const k = x.r >= 5 ? 5 : x.r === 4 ? 4 : x.r === 3 ? 3 : 2; (by[k] = by[k] || []).push(x.s); }
+  let ok = 0, n = 0;
+  for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) if (rows[i].r !== rows[j].r) { n++; const hi = rows[i].r > rows[j].r ? rows[i] : rows[j], lo = hi === rows[i] ? rows[j] : rows[i]; ok += hi.s > lo.s ? 1 : hi.s === lo.s ? .5 : 0; }
+  const mean = a => Math.round(a.reduce((x, y) => x + y, 0)/a.length);
+  return {n: rows.length, avg: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, {m: mean(v), n: v.length}])), pair: n ? Math.round(ok/n*100) : null};
 }
 
 // ---------- OCR ----------
@@ -1663,7 +1714,10 @@ async function aiScan(fr, st, setP, signal){
     try {
       for (const p of await CL.rank(cands.slice(0, 250), library, isFav, signal)){
         const c = cands[p.id]; if (!c) continue;
-        Object.assign(c, {score: p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
+        const P = {...p.parts}; if (c.lib?.s === 'to-read') P.w = 10;
+        const has = Object.values(P).some(v => v != null);
+        Object.assign(c, {parts: has ? P : null, score: has ? combineParts(P) : p.score, why: p.why ? [p.why] : [], hits: goodSubjects(p.subjects).slice(0, 3)});
+        if (c.score == null) delete c.score;
         if (p.year) c.year = p.year; if (p.pages) c.pages = p.pages; if (p.subjects.length) c.subjects = p.subjects;
       }
       tm.rank = tm.rank*.6 + (Date.now() - tr)/1000*.4;
@@ -2311,7 +2365,11 @@ async function openProfile(i){
   $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
   const buy = `<details class="stores"><summary>Check one store</summary>
     ${shops(r).map(([n,d,u]) => `<a href="${esc(u)}" target="_blank" rel="noopener"><b>${n}</b><span>${d}</span></a>`).join('')}</details>`;
-  const fit = r.why?.length ? `<h2>Why it fits you</h2>${r.why.map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
+  const MP = r.parts, bd = MP && Object.values(MP).some(v => v != null) ? `<div class="pbd" aria-label="How the match is worked out">${PARTS.map(([k, l, m]) => MP[k] == null
+      ? `<div class="pbdrow off"><span>${l}</span><i></i><b>${k === 'w' ? 'No' : '–'}</b></div>`
+      : `<div class="pbdrow"><span>${l}</span><i><em style="width:${Math.round(MP[k]/m*100)}%"></em></i><b>${Math.round(MP[k])}/${m}</b></div>`).join('')}
+    <p class="pbdnote">${PARTS.some(([k]) => k !== 'w' && MP[k] == null) ? 'Parts marked – couldn’t be judged for this book, so the others count for more. ' : ''}Want to read only counts when the book is on your list.</p></div>` : '';
+  const fit = r.why?.length || bd ? `<h2>Why it fits you</h2>${bd}${(r.why || []).map(w => `<p>${esc(w)}.</p>`).join('')}` : '';
   const pr = $('prof'); pr.classList.add('pro'); tintProfile(r);
   const why = r.frame === 'scanned barcode' ? 'You scanned its barcode, so there\u2019s no shelf photo for it.'
     : /^look near /.test(r.frame || '') ? `It was picked from the author\u2019s name (${esc(r.frame.replace(/^look near /, ''))}) seen on the shelf, not from its own spine, so look near that name.`
@@ -2530,7 +2588,7 @@ async function fillLibCovers(books){
   })));
   store.set('sf-libcov', libCov); libCovBusy = false;
 }
-const lv = {filter: null, q: '', sort: 'rating', more: false, finding: '', msg: ''};
+const lv = {filter: null, q: '', sort: 'rating', more: false, finding: '', msg: '', tab: 'lvbooks'};
 const EXCL = {'read': 'Read', 'currently-reading': 'Reading now', 'to-read': 'Want to read'};
 function libShelves(b){ return [b.s, ...(b.sh || '').split(',').map(x => x.trim()).filter(Boolean)].filter((x, i, a) => x && a.indexOf(x) === i); }
 const shelfName = x => EXCL[x] || x.replace(/[-_]+/g, ' ');
@@ -2570,6 +2628,18 @@ function placeLib(empty){
   const gr = document.getElementById('grSlot'); if (gr) { gr.appendChild($('libBox')); if (empty) $('libBox').open = true; }
   const cs = document.getElementById('clSlot'); if (cs && lv.clOpen && CL?.web) { cs.appendChild($('clSet')); $('clSet').open = true; }
 }
+function btCard(bt){
+  if (!bt) return `<div class="btcard"><p class="lhint">Not enough to test yet: it needs at least 10 rated books with genres. Tap <b>Find genres for the rest</b> under Genres, then try again.</p></div>`;
+  const rows = [[5, '5\u2605 books'], [4, '4\u2605 books'], [3, '3\u2605 books'], [2, '2\u2605 or lower']].filter(([k]) => bt.avg[k]);
+  return `<div class="btcard"><h3>How accurate is my match %?</h3>
+    <p class="lhint">Each of your ${bt.n} rated books was scored as if you hadn’t read it yet.</p>
+    ${rows.map(([k, l]) => `<div class="pbdrow"><span>${l}</span><i><em style="width:${bt.avg[k].m}%"></em></i><b>${bt.avg[k].m}%</b></div>`).join('')}
+    ${bt.pair != null ? `<p class="btpair">Given two books you rated differently, it scores the one you liked more higher <b>${bt.pair}%</b> of the time. Guessing would get 50%.</p>` : ''}
+    <button class="link" data-bthide>Hide</button></div>`;
+}
+// My library shows one section at a time, chosen from the tab bar; Books first
+const LTABS = [['lvbooks', 'Books'], ['lvfav', 'Favourites'], ['lvgen', 'Genres'], ['lvauth', 'Authors'], ['lvshelf', 'Shelves'], ['lvgr', 'Goodreads']];
+function libTab(id){ lv.tab = id; renderLibView(); document.querySelector('.ljump')?.scrollIntoView({behavior: smooth, block: 'start'}); }
 function renderLibView(){
   const el = $('libview'); if (el.hidden) return;
   parkLib();
@@ -2618,7 +2688,8 @@ function renderLibView(){
     <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
-  <nav class="ljump" aria-label="Jump to">${[['lvbooks', `Books ${list.length}`], ['lvfav', 'Favourites'], ['lvgen', 'Genres'], ['lvauth', 'Authors'], ['lvshelf', 'Shelves']].map(([id, l]) => `<button data-jump="${id}">${l}</button>`).join('')}</nav>
+  ${lv.bt === undefined ? `<button class="bgbtn btbtn" data-bt>How accurate is my match %?</button>` : btCard(lv.bt)}
+  <nav class="ljump" role="tablist" aria-label="My library">${LTABS.map(([id, l]) => `<button role="tab" data-tab="${id}" aria-selected="${lv.tab === id}">${l}${id === 'lvbooks' ? ` <small>${list.length}</small>` : id === 'lvfav' ? ` <small>${favs.length}</small>` : ''}</button>`).join('')}</nav>
   <section id="lvfav"><h2>Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
     <p class="lhint">They count double a 5\u2605 book in your match %. ${favs.length < MAXFAV ? 'Tap \u2661 on any book below to add one.' : 'Tap \u2665 to remove one.'}</p>
     ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
@@ -2644,6 +2715,7 @@ function renderLibView(){
     <div id="lvlist">${shown.map(lrow).join('')}</div>
     ${list.length > shown.length ? `<button class="ghost" data-more>Show all ${list.length}</button>` : ''}
   </section>`;
+  for (const [id] of LTABS){ const sec = document.getElementById(id); if (!sec) continue; sec.hidden = id !== lv.tab; sec.classList.add('ltab'); if (id === 'lvauth') sec.open = true; }
   placeLib(false);
   fillLibCovers([...favs, ...fanned, ...shown, ...(lv.bgOpen ? bgPool : [])]);
 }
@@ -2655,9 +2727,11 @@ $('libview').addEventListener('input', e => {
 $('libview').addEventListener('change', e => { if (e.target.dataset?.col) renderLibView(); });
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
-  if (t.dataset.jump) { const d = document.getElementById(t.dataset.jump); if (d?.tagName === 'DETAILS') d.open = true; d?.scrollIntoView({behavior: smooth, block: 'start'}); return; }
+  if (t.hasAttribute('data-bt')) { t.textContent = 'Testing\u2026'; await learnTaste().catch(() => {}); lv.bt = backtest(); renderLibView(); return; }
+  if (t.hasAttribute('data-bthide')) { delete lv.bt; renderLibView(); return; }
+  if (t.dataset.tab) { libTab(t.dataset.tab); return; }
   if (t.dataset.clpick != null) { lv.clOpen = !lv.clOpen; renderLibView(); return; }
-  if (t.dataset.grgo != null) { $('libBox').open = true; if (!addingLib) { addingLib = true; showLib(); } document.getElementById('lvgr')?.scrollIntoView({behavior: smooth, block: 'start'}); return; }
+  if (t.dataset.grgo != null) { if (!addingLib) { addingLib = true; showLib(); } libTab('lvgr'); $('libBox').open = true; return; }
   if (t.dataset.colpick != null) { lv.colOpen = !lv.colOpen; renderLibView(); return; }
   if (t.dataset.colreset != null) { const c = store.get(COLK) || {}; delete c[t.dataset.colreset]; store.set(COLK, c); applyColors(); renderLibView(); return; }
   if (t.dataset.swatch) { const [k, v] = t.dataset.swatch.split(':'); store.set(COLK, {...(store.get(COLK) || {}), [k]: v}); applyColors(); renderLibView(); return; }
@@ -2666,7 +2740,7 @@ $('libview').addEventListener('click', async e => {
   if (t.dataset.go) { setView(t.dataset.go); return; }
   if (t.dataset.fav != null) {
     const b = library[+t.dataset.fav];
-    if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; renderLibView(); $('lvfav').scrollIntoView({behavior: smooth, block: 'center'}); return; }
+    if (!isFav(b) && favSet().size >= MAXFAV) { lv.msg = `You can have ${MAXFAV} favourites. Tap ♥ on one to remove it first.`; libTab('lvfav'); return; }
     lv.msg = '';
     // removing one: anything beyond it on a "favorites" shelf stays out, so the 5 don't silently refill
     if (isFav(b)) { b.f = false; for (const x of library) if (x.f === undefined && /fav/i.test(x.sh || '') && !isFav(x)) x.f = false; }
@@ -2680,7 +2754,7 @@ $('libview').addEventListener('click', async e => {
     const type = t.dataset.f, v = type === 'stars' ? +t.dataset.v : t.dataset.v;
     const label = type === 'fav' ? 'Favourites' : type === 'stars' ? `${v}★ books` : type === 'shelf' ? shelfName(v) : v;
     lv.filter = lv.filter?.type === type && lv.filter?.value === v ? null : {type, value: v, label}; lv.more = false;
-    renderLibView(); if (lv.filter) $('lvbooks').scrollIntoView({behavior: smooth, block: 'start'}); return;
+    if (lv.filter) libTab('lvbooks'); else renderLibView(); return;
   }
   if (t.hasAttribute('data-clear')) { lv.filter = null; renderLibView(); return; }
   if (t.hasAttribute('data-more')) { lv.more = true; renderLibView(); return; }

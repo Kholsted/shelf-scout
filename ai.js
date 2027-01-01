@@ -185,9 +185,16 @@ ${taste(lib, isFav)}
 BOOKS SPOTTED ON THE SHELVES (id. title — author):
 ${cands.map((c, i) => `${i}. ${c.title} — ${c.author || 'unknown'}${c.lib?.s === 'to-read' ? ' [on their want-to-read list]' : ''}${c.lib?.s === 'read' ? ` [they read it${c.lib.r ? ', ' + c.lib.r + '★' : ''}]` : ''}`).join('\n')}
 
-For EVERY spotted book give "score" from 0 to 100 for how likely this person is to enjoy it, judged from their ratings: lean hardest on their favourites, then on authors, genres, eras and styles they rate highly; mark down what resembles books they disliked. Books on their want-to-read list deserve a boost. Give "why": a reason of at most 22 words that names one or two books or authors from their history where possible; "year" first published; "pages" (typical, or null); and ${GENRES}.
-Reply with only JSON: {"picks":[{"id":0,"score":82,"why":"","year":1969,"pages":300,"genres":[]}]}`, {signal});
-    return (Array.isArray(r?.picks) ? r.picks : []).map(p => ({id: +p.id, score: Math.max(1, Math.min(99, Math.round(+p.score || 0))), why: String(p.why || '').replace(/\.$/, ''),
+For EVERY spotted book score four parts for this person, judged from their ratings:
+- "g" genre fit, 0 to 40: how closely its genres, era and style match what they rate highly; low if it resembles books they disliked.
+- "a" author, 0 to 25, from their ratings of this author's other books: 25 if the author wrote one of their favourites, about 18 for a 4★ average, 8 for 3★, 0 for 2★ or lower. null if they have read nothing by this author.
+- "f" favourites, 0 to 15: how close it is to their all-time favourites. null if they have no favourites.
+- "r" other readers, 0 to 10: how well readers rate it (0 at 3.5★ or lower, 10 at 4.5★ or higher). null if you don't know.
+Give "why": a reason of at most 22 words that names one or two books or authors from their history where possible; "year" first published; "pages" (typical, or null); and ${GENRES}.
+Reply with only JSON: {"picks":[{"id":0,"g":31,"a":null,"f":11,"r":7,"why":"","year":1969,"pages":300,"genres":[]}]}`, {signal});
+    const part = (v, max) => v == null || v === '' || isNaN(+v) ? null : Math.max(0, Math.min(max, +v));
+    return (Array.isArray(r?.picks) ? r.picks : []).map(p => ({id: +p.id, parts: {g: part(p.g, 40), a: part(p.a, 25), f: part(p.f, 15), r: part(p.r, 10)},
+      score: p.score != null ? Math.max(1, Math.min(99, Math.round(+p.score || 0))) : null, why: String(p.why || '').replace(/\.$/, ''),
       year: num(p.year), pages: num(p.pages), subjects: list(p.genres).map(s => s.toLowerCase())}));
   }
 
