@@ -667,3 +667,7 @@ body.noir .logo{color:var(--acc)}
 /* tabs: the heading sits right under the tab bar, no divider; the tab bar slides under the bottom menu */
 .ljump{z-index:3}
 #libview section.ltab>h2{border-top:0;padding-top:0;margin-top:14px}
+.pwrongs{display:flex;justify-content:center;gap:18px;flex-wrap:wrap}
+.pwrongs .pwrong{margin:14px 0 0}
+.mhead{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.mhead .mremove{color:var(--warn)}

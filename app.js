@@ -2385,7 +2385,7 @@ async function openProfile(i){
     ${r.lib?.s==='to-read' ? '<p class="plib">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="plib">You read this${r.lib.r ? ` \u00b7 ${stars(r.lib.r)}` : ''}</p>` : ''}
     <div class="pstats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.join('')}</div>
     <div class="pacts"><a class="ppri" href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a><a class="psec" href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">\u2661 Goodreads</a></div>
-    <button class="pwrong" id="pwrong">Wrong book? Change it</button>
+    <div class="pwrongs"><button class="pwrong" id="pwrong">Wrong book? Change it</button><button class="pwrong" id="premove">Remove from shelf</button></div>
   </div>`;
   $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
   const buy = `<details class="stores"><summary>Check one store</summary>
@@ -2410,6 +2410,7 @@ async function openProfile(i){
   $('pbody').innerHTML = `${top}<div id="pabout"><h2>About this book</h2><p class="ploading">Fetching the description\u2026</p></div>${fit}${seen}<div id="pmore"></div>${buy}`;
   $('pclose').onclick = closeProfile;
   $('pwrong').onclick = () => wrongBook(i);
+  $('premove').onclick = () => removeFound('r', i);
   $('pbody').scrollTop = 0;
   // the price button at the bottom shows once the one at the top has scrolled away
   pr.classList.add('topbuy'); profObs?.disconnect();
@@ -2495,13 +2496,21 @@ function wrongBook(i){
   try { history.replaceState(null, '', location.pathname + location.search + '#miss-0'); } catch {}
   render(); openMiss(0);
 }
+// take a book or an unfound spine off this scan's shelf, for when you don't want it there
+function removeFound(kind, i){
+  const list = kind === 'r' ? results : misses; if (!list[i]) return;
+  list.splice(i, 1);
+  store.set('sf-results', results); store.set('sf-misses', misses);
+  picksKey = ''; carKey = '';
+  closeProfile(); render();
+}
 // a spine still to be found: where it was seen, and its text to correct and search again
 function openMiss(mi){
   const m = misses[mi]; if (!m) return;
   if (!$('prof').open) $('prof').showModal();
   $('prof').classList.remove('pro', 'topbuy');
   $('pbuy').innerHTML = '';
-  $('pbody').innerHTML = `<button class="link" id="pclose">Back</button>
+  $('pbody').innerHTML = `<div class="mhead"><button class="link" id="pclose">Back</button><button type="button" class="link mremove" id="mremove">Remove from shelf</button></div>
     <div class="mtop">
       <div class="pcover pklk mlock">${m.crop ? `<img src="${esc(m.crop)}" alt="" class="pklkbg">` : ''}<span class="pklkic">${LOCK}<b>?</b></span></div>
       ${m.thumb && m.box ? `<div class="mzoom"><button class="mzv" data-m="${mi}" aria-label="Open the whole photo"><canvas id="mzc"></canvas></button>
@@ -2517,6 +2526,7 @@ function openMiss(mi){
     ${m.thumb && !m.box ? `<h2>Where you found it</h2>
     <div class="where"><figure><button class="spot" data-m="${mi}" aria-label="Open the photo"><img src="${esc(m.thumb)}" alt="Your photo"></button><figcaption>${esc(m.frame)}. Tap to enlarge</figcaption></figure></div>` : ''}`;
   $('pclose').onclick = closeProfile;
+  $('mremove').onclick = () => removeFound('m', mi);
   if (m.thumb && m.box) {
     // a close-up of the spine in your photo, outlined; Turn lays sideways spine text flat
     const img = new Image(); let turn = 0;
