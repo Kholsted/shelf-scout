@@ -1574,6 +1574,7 @@ $('scan').onclick = async () => {
     L.done(true);
     const nRead = results.filter(isRead).length;
     st.innerHTML = `Done. Recognised <b>${results.length}</b> book${results.length===1?'':'s'}${nRead ? `: ${results.length-nRead} new to you, ${nRead} you've read` : ''}.`;
+    $('status').hidden = true;   // the scan is done: the results take its place
     render(); $('results').scrollIntoView({behavior: smooth});
     // Claude edition: the best matches' profiles are written now, so tapping one opens at once
     if (AI) results.filter(r => !isRead(r)).slice(0, 3).forEach(r => profileData(r).catch(() => {}));
@@ -2369,13 +2370,46 @@ async function profileData(r){
   const like = topic ? await olSearch(`subject=${enc(topic)}&sort=rating`).catch(() => []) : [];
   return profCache[r.key] = {work, author, more, like, topic};
 }
-async function openProfile(i){
-  const r = results[i]; if (!r) return;
+// a book from your library, shown with the same profile as a scanned one: the record is looked up once and remembered
+const sameBook = (d, c) => { const a = norm(cleanTitle(d.title)), b = norm(cleanTitle(c.title)); return a === b || a.startsWith(b) || b.startsWith(a); };
+async function libRecord(b){
+  const k = bookKey(b.t, b.a);
+  const r = {title: cleanTitle(b.t), author: b.a || '', key: '', akey: '', lib: b, subjects: subjCache[k] || [], frame: '', why: [],
+    cover: b.i ? `https://covers.openlibrary.org/b/isbn/${b.i}-M.jpg?default=false` : (libCov[k] ? libCov[k] : null)};
+  if (AI) { r.key = 'ai:' + k; return r; }
+  const hit = recCache[k];
+  if (hit) return Object.assign(r, hit, {cover: hit.cover || r.cover, subjects: hit.subjects?.length ? hit.subjects : r.subjects});
+  let d = null;
+  try {
+    if (b.i) d = (await gbSearch(`isbn:${b.i}`, 1).catch(() => [])).find(x => sameBook(x, r)) || null;
+    if (!d) d = (await gbSearch(`intitle:${r.title}${r.author ? ` inauthor:${last(r.author)}` : ''}`, 5).catch(() => [])).find(x => sameBook(x, r)) || null;
+    if (!d) d = (await olSearch(`title=${enc(r.title)}${r.author ? `&author=${enc(r.author)}` : ''}`, 5).catch(() => [])).find(x => sameBook(x, r)) || null;
+  } catch {}
+  if (d) {
+    Object.assign(r, {key: d.key, akey: d.akey || '', cover: d.cover || r.cover, avg: d.avg, rc: d.rc || 0, ed: d.ed || 0, pages: d.pages, year: d.year, subjects: d.subjects?.length ? d.subjects : r.subjects});
+    recCache[k] = {key: r.key, akey: r.akey, cover: r.cover, avg: r.avg, rc: r.rc, ed: r.ed, pages: r.pages, year: r.year, subjects: (r.subjects || []).slice(0, 12)}; saveRecs();
+  }
+  if (!r.key) r.key = 'lib:' + k;
+  return r;
+}
+let libProfN = -1;
+async function openLibBook(n){
+  const b = library?.[n]; if (!b) return;
+  libProfN = n;
+  const quick = {title: cleanTitle(b.t), author: b.a || '', key: 'lib:' + bookKey(b.t, b.a), lib: b, subjects: [], frame: '', why: [],
+    cover: b.i ? `https://covers.openlibrary.org/b/isbn/${b.i}-M.jpg?default=false` : (libCov[bookKey(b.t, b.a)] || null)};
+  openProfile(n, quick, true);
+  const r = await libRecord(b);
+  if (location.hash === '#lib-' + n && libProfN === n) openProfile(n, r);
+}
+async function openProfile(i, rec, quick){
+  const inLib = !!rec, here = inLib ? '#lib-' + i : '#book-' + i;
+  const r = rec || results[i]; if (!r) return;
   const hrs = r.pages ? Math.max(1, Math.round(r.pages*1.6/60)) : 0;
   const facts = [hrs && ['Reading time', `About ${hrs} hour${hrs>1?'s':''}`], r.avg && r.rc>=5 && ['Ratings', `${r.rc.toLocaleString()} on Open Library`], r.ed>1 && ['Editions', String(r.ed)]].filter(Boolean);
   const bf = `https://www.bookfinder.com/search/?author=${enc(r.author||'')}&title=${enc(r.title)}&lang=en&st=sr&ac=qr`;
   const stat = (b, s) => `<div><b>${b}</b><small>${s}</small></div>`;
-  const stats = [stat(`<span class="pring" style="--p:${r.score}"></span>${r.score}%`, 'Match'), r.avg && r.rc>=5 && stat(`${r.avg.toFixed(1)}★`, 'Rating'), r.pages && stat(r.pages, 'Pages'), r.year && stat(r.year, 'Published')].filter(Boolean);
+  const stats = [inLib ? stat(r.lib?.r ? `${r.lib.r}\u2605` : '\u2013', 'Your rating') : stat(`<span class="pring" style="--p:${r.score}"></span>${r.score}%`, 'Match'), r.avg && r.rc>=5 && stat(`${r.avg.toFixed(1)}★`, 'Rating'), r.pages && stat(r.pages, 'Pages'), r.year && stat(r.year, 'Published')].filter(Boolean);
   const bg = r.cover ? coverUrl(r.cover, 'M') : (r.crop || '');
   const top = `<div class="phero">
     ${bg ? `<div class="pbg" style="background-image:url('${esc(bg)}')" aria-hidden="true"></div>` : ''}
@@ -2385,7 +2419,7 @@ async function openProfile(i){
     ${r.lib?.s==='to-read' ? '<p class="plib">On your want-to-read list</p>' : ''}${r.lib?.s==='read' ? `<p class="plib">You read this${r.lib.r ? ` \u00b7 ${stars(r.lib.r)}` : ''}</p>` : ''}
     <div class="pstats" style="grid-template-columns:repeat(${stats.length},1fr)">${stats.join('')}</div>
     <div class="pacts"><a class="ppri" href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a><a class="psec" href="${esc(gr(r.title, r.author))}" target="_blank" rel="noopener">\u2661 Goodreads</a></div>
-    <div class="pwrongs"><button class="pwrong" id="pwrong">Wrong book? Change it</button><button class="pwrong" id="premove">Remove from shelf</button></div>
+    ${inLib ? '' : '<div class="pwrongs"><button class="pwrong" id="pwrong">Wrong book? Change it</button><button class="pwrong" id="premove">Remove from shelf</button></div>'}
   </div>`;
   $('pbuy').innerHTML = `<a href="${esc(bf)}" target="_blank" rel="noopener">Compare prices</a>`;
   const buy = `<details class="stores"><summary>Check one store</summary>
@@ -2407,18 +2441,19 @@ async function openProfile(i){
     : `<h2>Where you saw it</h2><p>${esc(r.frame)}.</p><img src="${esc(r.thumb)}" alt="Frame where it appears" style="max-width:min(100%,360px);border-radius:8px;cursor:zoom-in" data-z="${i}">`;
   if (!$('prof').open) $('prof').showModal();
   // why it fits, what it's about, where it is on the shelf, then everything else
-  $('pbody').innerHTML = `${top}<div id="pabout"><h2>About this book</h2><p class="ploading">Fetching the description\u2026</p></div>${fit}${seen}<div id="pmore"></div>${buy}`;
+  $('pbody').innerHTML = `${top}<div id="pabout"><h2>About this book</h2><p class="ploading">Fetching the description\u2026</p></div>${inLib ? '' : fit + seen}<div id="pmore"></div>${buy}`;
   $('pclose').onclick = closeProfile;
-  $('pwrong').onclick = () => wrongBook(i);
-  $('premove').onclick = () => removeFound('r', i);
+  if (!inLib) { $('pwrong').onclick = () => wrongBook(i); $('premove').onclick = () => removeFound('r', i); }
   $('pbody').scrollTop = 0;
   // the price button at the bottom shows once the one at the top has scrolled away
   pr.classList.add('topbuy'); profObs?.disconnect();
   profObs = new IntersectionObserver(([e]) => pr.classList.toggle('topbuy', e.isIntersecting), {root: $('pbody')});
   profObs.observe($('pbody').querySelector('.pacts'));
   let P;
+  if (quick) return;
   try { P = await profileData(r); } catch { P = null; }
-  if (location.hash !== '#book-'+i || !$('pmore')) return;
+  if (quick) return;
+  if (location.hash !== here || !$('pmore')) return;
   if (!P) { $('pabout').innerHTML = `<h2>What it's about</h2><p class="err">Couldn't reach ${AI ? 'Claude' : 'Open Library'}. The price and store links below still work.</p>`; return; }
   const w = P.work || {}, desc = plain(w.description), bio = plain(P.author?.bio);
   const subs = goodSubjects(w.subjects || r.subjects).slice(0,14);
@@ -2583,12 +2618,14 @@ function openMiss(mi){
 }
 function closeProfile(){
   if ($('prof').open) $('prof').close();
-  if (/^#(book|miss)-\d+$/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; } }
+  libProfN = -1;
+  if (/^#(book|miss|lib)-\d+$/.test(location.hash)) { try { history.replaceState(null, '', location.pathname + location.search); } catch { location.hash = ''; } }
 }
 $('prof').addEventListener('cancel', e => { e.preventDefault(); closeProfile(); });
 function route(){
-  const m = location.hash.match(/^#book-(\d+)$/), x = location.hash.match(/^#miss-(\d+)$/);
+  const m = location.hash.match(/^#book-(\d+)$/), x = location.hash.match(/^#miss-(\d+)$/), l = location.hash.match(/^#lib-(\d+)$/);
   if (m && results[+m[1]]) openProfile(+m[1]);
+  else if (l && library?.[+l[1]]) openLibBook(+l[1]);
   else if (x && misses[+x[1]]) openMiss(+x[1]);
   else if ($('prof').open) $('prof').close();
 }
@@ -2712,7 +2749,7 @@ function renderLibView(){
       <button class="bgopt bgtxt bgnone${choice === 'none' ? ' on' : ''}" data-bg="none" aria-pressed="${choice === 'none'}"><span>Plain black</span></button>
       ${bgPool.map(bgOpt).join('')}</div>` : '';
   const stat = (b, s) => `<div><b>${b}</b><small>${s}</small></div>`;
-  const lrow = b => `<div class="lrow2">${libCoverImg(b, 'lcov', 'S')}<div class="lrt"><b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span>${b.r ? `<span class="stars">${stars(b.r)}</span>` : `<span class="lshelf">${esc(shelfName(b.s))}</span>`}</div>${heart(b)}</div>`;
+  const lrow = b => `<div class="lrow2"><a class="lopen" href="#lib-${library.indexOf(b)}" aria-label="${esc(cleanTitle(b.t))}: open its profile">${libCoverImg(b, 'lcov', 'S')}<div class="lrt"><b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span>${b.r ? `<span class="stars">${stars(b.r)}</span>` : `<span class="lshelf">${esc(shelfName(b.s))}</span>`}</div></a>${heart(b)}</div>`;
   el.innerHTML = `
   <div class="lhero">
     ${bgSrc ? `<div class="pbg" style="background-image:url('${esc(bgSrc)}')" aria-hidden="true"></div>` : ''}
@@ -2728,7 +2765,7 @@ function renderLibView(){
   <section id="lvfav"><h2>Favourites <span class="favcount">${favs.length} of ${MAXFAV}</span></h2>
     <p class="lhint">They count double a 5\u2605 book in your match %. ${favs.length < MAXFAV ? 'Tap \u2661 on any book below to add one.' : 'Tap \u2665 to remove one.'}</p>
     ${lv.msg ? `<p class="err" role="alert">${esc(lv.msg)}</p>` : ''}
-    <div class="lfavs">${favs.map(b => `<div class="lfav">${libCoverImg(b, 'lfcov')}${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${favs.length < MAXFAV ? `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Add one</b></div>` : ''}</div>
+    <div class="lfavs">${favs.map(b => `<div class="lfav"><a class="lfopen" href="#lib-${library.indexOf(b)}" aria-label="${esc(cleanTitle(b.t))}: open its profile">${libCoverImg(b, 'lfcov')}</a>${heart(b)}<b>${esc(cleanTitle(b.t))}</b><span>${esc(b.a)}</span></div>`).join('')}${favs.length < MAXFAV ? `<div class="lfav empty"><span class="lfcov lempty">\u2661</span><b>Add one</b></div>` : ''}</div>
   </section>
   <section id="lvgen"><h2>Genres${genres.length ? ` <span class="favcount">Top ${Math.min(5, genres.length)} of ${genres.length}</span>` : ''}</h2>
     ${genres.length ? `<div class="chiprow">${genres.slice(0, 5).map(([g, n]) => chip('genre', g, genreLabel(g), n)).join('')}</div>` : '<p class="lhint">No genres yet.</p>'}
