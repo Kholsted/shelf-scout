@@ -1,4 +1,4 @@
-// Shelf Scan reader: read your own EPUB files in the app. Books are kept on this phone (IndexedDB), never uploaded.
+// Shelf Help reader: read your own EPUB files in the app. Books are kept on this phone (IndexedDB), never uploaded.
 // Uses epub.js (BSD-2-Clause) and JSZip (MIT), bundled in vendor/.
 (() => {
 const $ = id => document.getElementById(id);
@@ -38,7 +38,7 @@ let books = [], msg = '';
 async function show(){
   const el = $('readview');
   try { books = (await allBooks()).sort((a, b) => (b.opened || b.added) - (a.opened || a.added)); }
-  catch { el.innerHTML = '<div class="panel"><h1>Read</h1><p class="err">This browser won\'t let Shelf Scan save books. In Safari, turn off Private Browsing and try again.</p></div>'; return; }
+  catch { el.innerHTML = '<div class="panel"><h1>Read</h1><p class="err">This browser won\'t let Shelf Help save books. In Safari, turn off Private Browsing and try again.</p></div>'; return; }
   el.innerHTML = `<div class="panel">
     <h1>Read</h1>
     <p class="hint">Add your own EPUB books and read them here. They're saved on this phone and open where you left off.</p>

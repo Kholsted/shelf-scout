@@ -1,4 +1,4 @@
-// Shelf Scan spine reader: PaddleOCR models (Apache-2.0) run in the browser with ONNX Runtime Web.
+// Shelf Help spine reader: PaddleOCR models (Apache-2.0) run in the browser with ONNX Runtime Web.
 // Finds every piece of text in a photo at any position, turns sideways spines upright, and reads them.
 (() => {
 const BASE = new URL('.', document.currentScript.src).href;

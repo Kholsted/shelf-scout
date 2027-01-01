@@ -1,4 +1,4 @@
-// Shelf Scan, Claude edition: the same app, with Claude standing in for everything the free edition gets
+// Shelf Help, Claude edition: the same app, with Claude standing in for everything the free edition gets
 // from the internet (Open Library, Google Books, the spine reader). Loaded only by the Claude artifact, before app.js.
 // Each answer is shaped like the free edition's book records, so the rest of the app doesn't change.
 // the earlier Claude version kept your Goodreads library under another name: bring it across once

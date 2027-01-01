@@ -1,4 +1,4 @@
-# Shelf Scan (free edition)
+# Shelf Help (free edition)
 
 **Live app:** https://kholsted.github.io/shelf-scout/
 

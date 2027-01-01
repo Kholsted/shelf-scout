@@ -1,4 +1,4 @@
-/* Shelf Scan: one main button, plain lists, one accent colour. Follows the phone's light or dark setting. */
+/* Shelf Help: one main button, plain lists, one accent colour. Follows the phone's light or dark setting. */
 /* THE PRIMARY COLOUR: change --brand (and --brand-rgb, the same colour as numbers) to recolour the whole app.
    --brand-ink is a darker shade of it for text and buttons on white. Book covers never change these. */
 :root{color-scheme:light dark;

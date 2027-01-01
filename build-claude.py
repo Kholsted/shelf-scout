@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Builds the Claude edition of Shelf Scan from this site, into the folder given (default ../shelf-scout-claude).
+"""Builds the Claude edition of Shelf Help from this site, into the folder given (default ../shelf-scout-claude).
 
 The Claude edition is the same app: ai.js makes Claude answer what this edition asks the internet
 (Open Library, Google Books) and read the spines, so the downloaded spine reader (Tesseract, ONNX
@@ -22,7 +22,7 @@ for name in ('tesseract', 'ort.wasm', 'paddle.js', 'ai.js'):
 html, n = re.subn(r'(<script src="app\.js[^"]*"></script>)', r'<script src="ai.js"></script>\n\1', html)
 assert n == 1
 if 'name="claude:search"' not in html:
-    html = re.sub(r'(</title>)', r'''\1\n<meta name="claude:search" content="Shelf Scan reads book spines in photos or a filmed shelf with Claude and ranks the books by how well they match your Goodreads ratings. Shows a carousel of covers, book profiles with prices, and your library. A bookstore shelf scanner and reading recommender.">''', html, count=1)
+    html = re.sub(r'(</title>)', r'''\1\n<meta name="claude:search" content="Shelf Help reads book spines in photos or a filmed shelf with Claude and ranks the books by how well they match your Goodreads ratings. Shows a carousel of covers, book profiles with prices, and your library. A bookstore shelf scanner and reading recommender.">''', html, count=1)
 
 os.makedirs(OUT, exist_ok=True)
 with open(os.path.join(OUT, 'index.html'), 'w', encoding='utf-8') as f:
