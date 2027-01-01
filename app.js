@@ -272,6 +272,31 @@ function parseCsv(file){
   }, error: () => { $('libStatus').innerHTML = '<span class="err">Could not read that file.</span>'; }});
 }
 let addingLib = false;
+// your own colours, from the colour wheels on My library: text, and the highlight used for buttons and matches
+const COLK = 'sf-colors';
+function hexRgb(h){ const n = parseInt(h.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; }
+function lum([r, g, b]){ const f = v => (v /= 255) <= .03928 ? v/12.92 : ((v + .055)/1.055) ** 2.4; return .2126*f(r) + .7152*f(g) + .0722*f(b); }
+function applyColors(){
+  const c = store.get(COLK) || {}; let el = document.getElementById('userColors');
+  if (!el) { el = document.createElement('style'); el.id = 'userColors'; document.head.appendChild(el); }
+  let css = '';
+  if (/^#[0-9a-f]{6}$/i.test(c.acc || '')) {
+    const rgb = hexRgb(c.acc), L = lum(rgb);
+    // a darker shade for buttons and links on white, and dark or white text on top, whichever reads better
+    const k = Math.min(1, Math.sqrt(.09 / Math.max(L, .001))), dark = '#' + rgb.map(v => Math.round(v * k).toString(16).padStart(2, '0')).join('');
+    css += `:root{--brand:${c.acc};--brand-rgb:${rgb.join(',')};--onbrand:${L > .35 ? '#161208' : '#ffffff'};--brand-ink:${L > .2 ? dark : c.acc}}`;
+  }
+  if (/^#[0-9a-f]{6}$/i.test(c.ink || '')) {
+    const L = lum(hexRgb(c.ink));
+    // only on the dark screens (home, My library, book profiles), plus dark mode; light mode keeps dark text when the colour is too pale to read
+    const soft = `color-mix(in srgb, ${c.ink} 72%, transparent)`;
+    css += `body.noir,#prof.pro,body.libmode #libview{--ink:${c.ink};--soft:${soft}}`;
+    css += `@media(prefers-color-scheme:dark){:root{--ink:${c.ink};--soft:${soft}}}`;
+    if (L < .35) css += `@media(prefers-color-scheme:light){:root{--ink:${c.ink};--soft:${soft}}}`;
+  }
+  el.textContent = css;
+}
+applyColors();
 // the covers fanned at the top of home and My library, and the one blurred behind them: the book you chose
 // (kept in the middle of the fan), or else the middle one. 'none' means a plain black background.
 const BGK = 'sf-bgbook';
@@ -2524,6 +2549,14 @@ function setView(v){
   if (v === 'read') window.ShelfReader?.show();
 }
 document.querySelector('.views').addEventListener('click', e => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
+function colPanel(){
+  const c = store.get(COLK) || {}, cs = getComputedStyle(document.getElementById('libview'));
+  const now = k => c[k] || (k === 'acc' ? cs.getPropertyValue('--brand') : cs.getPropertyValue('--ink')).trim();
+  const sw = {ink: ['#f3efe6', '#ffffff', '#f5dfb0', '#cfe3ff', '#d8f0d2', '#f7c9d4'], acc: ['#f5b942', '#e8743b', '#e05a6d', '#b48cf0', '#5fa8f5', '#5cc99a']};
+  const row = (k, label, hint) => `<div class="colrow"><label class="colwheel"><input type="color" data-col="${k}" value="${esc(now(k))}" aria-label="${label}"><span style="background:${esc(now(k))}"></span></label>
+    <div class="colinfo"><div class="colhead"><b>${label}</b>${c[k] ? `<button class="colreset" data-colreset="${k}">Reset</button>` : ''}</div><small>${hint}</small><div class="swatches">${sw[k].map(v => `<button class="swatch${now(k).toLowerCase() === v ? ' on' : ''}" style="background:${v}" data-swatch="${k}:${v}" aria-label="${label} ${v}"></button>`).join('')}</div></div></div>`;
+  return `<div class="colpanel">${row('ink', 'Text colour', 'Titles and writing')}${row('acc', 'Highlight colour', 'Buttons, links and matches')}<p class="lhint">Tap the circle for the colour wheel. Saved on this phone.</p></div>`;
+}
 function renderLibView(){
   const el = $('libview'); if (el.hidden) return;
   if (!library?.length) { el.innerHTML = `<div class="panel lvtop"><h1>My library</h1><p class="hint">Add your Goodreads export on the Scan page first, and your reading will show up here.</p><button data-go="scan">Add my Goodreads export</button></div>`; return; }
@@ -2566,8 +2599,8 @@ function renderLibView(){
     ${bgSrc ? `<div class="pbg" style="background-image:url('${esc(bgSrc)}')" aria-hidden="true"></div>` : ''}
     ${fanned.length ? `<div class="lfan" aria-hidden="true">${fanned.map((b, k) => `<span style="--k:${k - (fanned.length - 1)/2}">${libCoverImg(b, 'lfcov')}</span>`).join('')}</div>` : ''}
     <h1>My library</h1><p class="au">${library.length} books from Goodreads</p>
-    <button class="bgbtn" data-bgpick aria-expanded="${!!lv.bgOpen}">${lv.bgOpen ? 'Done' : 'Change background'}</button>
-    ${picker}
+    <div class="bgbtns"><button class="bgbtn" data-bgpick aria-expanded="${!!lv.bgOpen}">${lv.bgOpen ? 'Done' : 'Change background'}</button><button class="bgbtn" data-colpick aria-expanded="${!!lv.colOpen}">${lv.colOpen ? 'Done' : 'Change colours'}</button></div>
+    ${picker}${lv.colOpen ? colPanel() : ''}
     <div class="pstats" style="grid-template-columns:repeat(4,1fr)">${stat(read.length, 'Read')}${stat(avg + '\u2605', 'Average')}${stat(library.filter(b => b.s === 'to-read').length, 'To read')}${stat(library.filter(b => b.s === 'currently-reading').length, 'Reading')}</div>
     <div class="dist">${dist.map(([n, c]) => `<button class="drow" data-f="stars" data-v="${n}"><span>${n}\u2605</span><i><em style="width:${c/dmax*100}%"></em></i><span>${c}</span></button>`).join('')}</div>
   </div>
@@ -2596,8 +2629,17 @@ function renderLibView(){
   </section>`;
   fillLibCovers([...favs, ...fanned, ...shown, ...(lv.bgOpen ? bgPool : [])]);
 }
+$('libview').addEventListener('input', e => {
+  const k = e.target.dataset?.col; if (!k) return;
+  store.set(COLK, {...(store.get(COLK) || {}), [k]: e.target.value}); applyColors();
+  const dot = e.target.nextElementSibling; if (dot) dot.style.background = e.target.value;
+});
+$('libview').addEventListener('change', e => { if (e.target.dataset?.col) renderLibView(); });
 $('libview').addEventListener('click', async e => {
   const t = e.target.closest('button, a'); if (!t) return;
+  if (t.dataset.colpick != null) { lv.colOpen = !lv.colOpen; renderLibView(); return; }
+  if (t.dataset.colreset != null) { const c = store.get(COLK) || {}; delete c[t.dataset.colreset]; store.set(COLK, c); applyColors(); renderLibView(); return; }
+  if (t.dataset.swatch) { const [k, v] = t.dataset.swatch.split(':'); store.set(COLK, {...(store.get(COLK) || {}), [k]: v}); applyColors(); renderLibView(); return; }
   if (t.dataset.bgpick != null) { lv.bgOpen = !lv.bgOpen; renderLibView(); return; }
   if (t.dataset.bg != null) { store.set(BGK, t.dataset.bg); homeKey = ''; renderHome(); renderLibView(); return; }
   if (t.dataset.go) { setView(t.dataset.go); $('libBox').open = true; $('libBox').scrollIntoView({behavior: smooth, block: 'center'}); return; }
