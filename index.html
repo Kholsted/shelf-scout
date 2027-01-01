@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Shelf Scan</title>
-<meta name="app-version" content="73">
+<meta name="app-version" content="74">
 <meta name="theme-color" content="#000000">
 <meta name="description" content="Film the shelves at a used bookstore and find the books you'll like, ranked against your Goodreads ratings. Free, runs in your browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&family=Shrikhand&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=73">
+<link rel="stylesheet" href="style.css?v=74">
 </head>
 <body class="noir">
 <div id="update" class="update" hidden><span>A new version of Shelf Scan is ready.</span><button id="updateBtn">Update now</button></div>
@@ -151,6 +151,28 @@
   <label class="bcfile">No camera? <u>Take a photo of the barcode</u><input type="file" id="bcFile" accept="image/*" capture="environment" class="vh"></label>
   <ul id="bcList"></ul>
 </dialog>
+<dialog id="shoot" aria-label="Photos of the shelf">
+  <div class="bchead"><b id="shTitle">Take photos</b><button id="shClose" class="ghost">Close</button></div>
+  <div id="shCam">
+    <div class="lvview shview"><video id="shv" playsinline muted autoplay></video><i class="shflash" id="shFlash"></i></div>
+    <p id="shMsg" class="shmsg" aria-live="polite">Starting the camera…</p>
+    <div class="shtray" id="shTray" aria-label="Photos taken"></div>
+    <div class="shbar">
+      <button id="shUp" class="ghost shside">Upload</button>
+      <button id="shSnap" class="shsnap" aria-label="Take a photo" disabled></button>
+      <button id="shNext" class="shside" disabled>Review</button>
+    </div>
+    <p class="note shtip">One section of shelf per photo, close enough that the spines fill the picture.</p>
+  </div>
+  <div id="shRev" hidden>
+    <p class="note shrevnote" id="shRevNote"></p>
+    <div class="shgrid" id="shGrid"></div>
+    <div class="shadd"><button id="shMore" class="ghost">Take more</button><button id="shUp2" class="ghost">Upload more</button></div>
+    <div class="go shgo"><button id="shRead" disabled>Read the photos</button></div>
+  </div>
+  <div class="shbig" id="shBig" hidden><img id="shBigImg" alt=""><button class="shx shbigx" id="shBigDel" aria-label="Delete this photo">✕</button><button class="ghost shbigclose" id="shBigClose">Back</button></div>
+  <input type="file" id="shFile" class="vh" accept="image/*" multiple>
+</dialog>
 <dialog id="pano" aria-label="Scan a shelf">
   <div class="bchead"><b id="pnTitle">Film along the shelf</b><button id="pnClose" class="ghost">Close</button></div>
   <div class="lvview"><video id="pnv" playsinline muted autoplay></video></div>
@@ -188,7 +210,7 @@
 <script src="paddle.js?v=63"></script>
 <script src="segment.js?v=68"></script>
 <script src="ai.js?v=73"></script>
-<script src="app.js?v=73"></script>
+<script src="app.js?v=74"></script>
 <script src="reader.js?v=68"></script>
 </body>
 </html>

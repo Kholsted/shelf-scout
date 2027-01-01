@@ -1229,7 +1229,7 @@ $('csv').onchange = e => { libFiles(e.target.files); e.target.value = ''; };
 $('vid').onchange = e => setMedia(e.target.files);
 $('every').oninput = e => $('everyOut').textContent = (+e.target.value).toFixed(1) + ' s';
 
-const MAXF = 15;
+const MAXF = 15, MAXP = 40;   // frames taken from videos; photos in one batch
 const toBlobURL = cv => cv.toDataURL('image/jpeg', .62);
 const fit = (w,h,max=1600) => { const k = Math.min(1, max/Math.max(w,h)); return [Math.round(w*k), Math.round(h*k)]; };
 function sig(cv){
@@ -1265,7 +1265,7 @@ async function frames(signal, onFrame, onScan){
     const f = {canvas:full, label, thumb:toBlobURL(th)}; out.push(f); onFrame(f);
   };
   for (const file of media){
-    if (signal.aborted || out.length >= MAXF) break;
+    if (signal.aborted || out.length >= Math.max(MAXF, Math.min(MAXP, media.length))) break;
     const isImg = file.type.startsWith('image/') || /\.(jpe?g|png|webp)$/i.test(file.name);
     try {
       // photos: a small copy for the thumbnail now; the one to read is loaded when it's read
@@ -1411,7 +1411,7 @@ $('scan').onclick = async () => {
   $('status').scrollIntoView({behavior: smooth, block: 'center'});
   const st = $('statusText'), strip = $('strip'); strip.innerHTML = ''; shots.clear();
   LD?.stop();
-  const media = [...($('vid').files || [])], isVid = !panoNext && media.some(f => f.type.startsWith('video'));
+  const isVid = !panoNext && media.some(f => f.type.startsWith('video'));
   const useCL = !!CL?.on();
   const L = LD = makeLoader([
     ...(library?.length && !useCL ? [{id: 'taste', label: 'Learning your taste'}] : []),
@@ -3080,8 +3080,9 @@ function pnFeed(v){
   P.lastView = {X, Y, s: L.sharp, v};
 }
 // the back camera, trying simpler requests if the first is refused (some iPhones turn down a size they can't give)
-async function openCamera(){
+async function openCamera(hi){
   const tries = [
+    ...(hi ? [{video: {facingMode: {ideal: 'environment'}, width: {ideal: 3840}, height: {ideal: 2160}}, audio: false}] : []),
     {video: {facingMode: {ideal: 'environment'}, width: {ideal: 1920}, height: {ideal: 1080}}, audio: false},
     {video: {facingMode: {ideal: 'environment'}}, audio: false},
     {video: true, audio: false}];
@@ -3151,7 +3152,109 @@ async function stitchVideo(v, signal, onStep){
   const c = pnFinish(); P = null; return c;
 }
 let panoNext = null;
-$('liveOpen').onclick = () => { $('pano').showModal(); pnStart(); };
+$('liveOpen').onclick = () => shOpen();
+
+// ---------- Scan a shelf: a batch of photos, checked before reading ----------
+// The camera stays open while you take photo after photo; each lands in the tray below it. Upload adds photos
+// from the library. Review shows them all, with an ✕ on each to drop a bad one and a flag on any that look
+// blurry next to the others. Read the photos hands the batch to the scan.
+const shBatch = [];   // {file, url, sharp}
+let shStream = null, shRun = 0;
+const shSay = t => $('shMsg').textContent = t;
+function shStop(){ shRun++; shStream?.getTracks().forEach(t => t.stop()); shStream = null; $('shv').srcObject = null; $('shSnap').disabled = true; }
+// how sharp a picture is: the same measure the video picker uses, on a small copy
+function shSharp(src, w0, h0){
+  const w = 320, h = Math.max(1, Math.round(320*h0/w0)); shc.width = w; shc.height = h;
+  const x = shc.getContext('2d', {willReadFrequently: true}); x.drawImage(src, 0, 0, w, h);
+  const d = x.getImageData(0, 0, w, h).data, g = new Float32Array(w*h);
+  for (let i = 0; i < w*h; i++) g[i] = d[i*4]*.299 + d[i*4+1]*.587 + d[i*4+2]*.114;
+  let sum = 0, sq = 0, n = 0;
+  for (let y = 1; y < h-1; y++) for (let i = y*w+1; i < y*w+w-1; i++){ const l = 4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w]; sum += l; sq += l*l; n++; }
+  return sq/n - (sum/n)**2;
+}
+// a photo looks blurry when it is much less sharp than the sharpest in the batch
+const shBlurry = p => { const top = Math.max(...shBatch.map(q => q.sharp || 0)); return shBatch.length > 1 && top > 0 && p.sharp < .35*top; };
+function shCount(){
+  const n = shBatch.length;
+  $('shNext').disabled = !n; $('shNext').textContent = n ? `Review ${n}` : 'Review';
+  $('shRead').disabled = !n; $('shRead').textContent = n ? `Read ${n} photo${n > 1 ? 's' : ''}` : 'Read the photos';
+  $('shTitle').textContent = $('shRev').hidden ? (n ? `${n} photo${n > 1 ? 's' : ''} taken` : 'Take photos') : `Check your ${n} photo${n === 1 ? '' : 's'}`;
+}
+const shTile = (p, i, big) => `<div class="shtile${shBlurry(p) ? ' blur' : ''}"><button class="shimg" data-open="${i}" aria-label="Photo ${i + 1}${shBlurry(p) ? ', looks blurry' : ''}. Tap to see it larger"><img src="${p.url}" alt=""></button>${shBlurry(p) ? `<span class="shbadge">${big ? 'Looks blurry' : 'Blurry'}</span>` : ''}<button class="shx" data-del="${i}" aria-label="Delete photo ${i + 1}">✕</button></div>`;
+function shDraw(){
+  $('shTray').innerHTML = shBatch.map((p, i) => shTile(p, i, false)).join('');
+  $('shTray').scrollLeft = $('shTray').scrollWidth;
+  $('shGrid').innerHTML = shBatch.length ? shBatch.map((p, i) => shTile(p, i, true)).join('') : '<p class="note">No photos yet. Take some or upload them.</p>';
+  const nb = shBatch.filter(shBlurry).length;
+  $('shRevNote').textContent = !shBatch.length ? '' : `Make sure the spines are sharp and readable. Tap a photo to see it larger, or ✕ to delete it.${nb ? ` ${nb} look${nb === 1 ? 's' : ''} blurry next to the others: worth retaking.` : ''}`;
+  shCount();
+}
+async function shAdd(file, src, w, h){
+  if (shBatch.length >= MAXP) { shSay(`That's the most for one scan (${MAXP}). Read these first, then take more.`); return false; }
+  let sharp = 0;
+  try { sharp = shSharp(src, w, h); } catch {}
+  shBatch.push({file, url: URL.createObjectURL(file), sharp});
+  return true;
+}
+async function shStart(){
+  shStop(); const run = ++shRun;
+  $('shCam').hidden = false; $('shRev').hidden = true; shCount();
+  if (!navigator.mediaDevices?.getUserMedia) { shSay('This browser can\u2019t use the camera here. Tap Upload to add photos from your library instead.'); return; }
+  shSay('Starting the camera…');
+  try {
+    const stream = await openCamera(true);
+    if (run !== shRun) { stream.getTracks().forEach(t => t.stop()); return; }
+    shStream = stream; const v = $('shv'); v.srcObject = stream; await v.play().catch(() => {});
+    $('shSnap').disabled = false;
+    shSay(shBatch.length ? 'Keep going, or tap Review when you have them all.' : 'Tap the round button for each section of shelf.');
+  } catch (e) { shSay(cameraTrouble(e).replace(/Tap Start over to try again, or use Other ways to add books\./, 'Tap Upload to add photos instead.').replace(/Then tap Start over\./, 'Then close this and tap Scan a shelf again.').replace(/, then tap Start over\./, '.')); }
+}
+function shOpen(){ $('shoot').showModal(); shDraw(); shStart(); }
+function shClear(){ shBatch.forEach(p => URL.revokeObjectURL(p.url)); shBatch.length = 0; }
+function shReview(){ shStop(); $('shCam').hidden = true; $('shRev').hidden = false; $('shBig').hidden = true; shDraw(); }
+$('shSnap').onclick = async () => {
+  const v = $('shv'); if (!v.videoWidth) return;
+  $('shSnap').disabled = true;
+  const cv = document.createElement('canvas'); cv.width = v.videoWidth; cv.height = v.videoHeight;
+  cv.getContext('2d').drawImage(v, 0, 0);
+  const fl = $('shFlash'); fl.classList.remove('go'); void fl.offsetWidth; fl.classList.add('go');
+  navigator.vibrate?.(15);
+  const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .92));
+  if (blob && await shAdd(new File([blob], `Photo ${shBatch.length + 1}.jpg`, {type: 'image/jpeg'}), cv, cv.width, cv.height)) {
+    shDraw(); shSay(`Photo ${shBatch.length} taken. Move along to the next section.`);
+  }
+  if (shStream) $('shSnap').disabled = false;
+};
+$('shUp').onclick = $('shUp2').onclick = () => $('shFile').click();
+$('shFile').onchange = async e => {
+  const files = [...e.target.files].filter(f => f.type.startsWith('image/') || /\.(jpe?g|png|webp|heic)$/i.test(f.name)); e.target.value = '';
+  if (!files.length) return;
+  shSay('Adding your photos…');
+  for (const f of files){
+    try { const cv = await loadImage(f, 640); if (!await shAdd(f, cv, cv.width, cv.height)) break; }
+    catch { shSay(`${f.name} couldn\u2019t be opened.`); }
+  }
+  shReview();
+};
+$('shNext').onclick = shReview;
+$('shMore').onclick = () => shStart();
+const shDel = i => { const p = shBatch.splice(i, 1)[0]; if (p) URL.revokeObjectURL(p.url); shDraw(); };
+$('shoot').addEventListener('click', e => {
+  const d = e.target.closest('[data-del]'), o = e.target.closest('[data-open]');
+  if (d) { shDel(+d.dataset.del); return; }
+  if (o) { const i = +o.dataset.open; $('shBigImg').src = shBatch[i].url; $('shBigImg').alt = `Photo ${i + 1}`; $('shBig').dataset.i = i; $('shBig').hidden = false; }
+});
+$('shBigDel').onclick = () => { shDel(+$('shBig').dataset.i); $('shBig').hidden = true; };
+$('shBigClose').onclick = () => $('shBig').hidden = true;
+$('shClose').onclick = () => $('shoot').close();
+$('shoot').addEventListener('close', () => { shStop(); $('shBig').hidden = true; });
+$('shRead').onclick = () => {
+  if (!shBatch.length) return;
+  media = shBatch.map(p => p.file); panoNext = null;
+  $('vidName').textContent = `${media.length} photo${media.length > 1 ? 's' : ''} from the camera`;
+  shClear(); $('shoot').close(); ready(); $('scan').disabled = false; $('scan').onclick();
+};
+
 $('pnClose').onclick = () => $('pano').close();
 $('pano').addEventListener('close', pnStop);
 $('pnAgain').onclick = () => pnStart();
